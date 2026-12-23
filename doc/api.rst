@@ -177,4 +177,31 @@ The ``VTKutils`` module provides utilities for working with VTK data structures.
 Functions
 ~~~~~~~~~
 
+.. autofunction:: oscar.VTKutils.cellLayout
+
+.. autofunction:: oscar.VTKutils.buildCells
+
 .. autofunction:: oscar.VTKutils.insertElement
+
+.. autofunction:: oscar.VTKutils.setGridCells
+
+.. autofunction:: oscar.VTKutils.toVTKArray
+
+.. autofunction:: oscar.VTKutils.writeGrid
+
+Building a grid in memory
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``oscar.buildGrid`` returns the ``vtkUnstructuredGrid`` of one cycle without
+writing it, so it can be used in VTK pipelines or written with ``writeGrid``:
+
+.. code-block:: python
+
+    from oscar import oscar, writeGrid
+
+    oscarFile = oscar('simulation.h5')
+    grid = oscarFile.buildGrid(cycle=5, elemGroup='all')
+    print(grid.GetNumberOfCells())
+
+    writeGrid(grid, 'cycle5.vtu')               # compressed binary
+    writeGrid(grid, 'cycle5_ascii.vtu', ascii=True)

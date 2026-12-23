@@ -61,6 +61,7 @@ Examples:
   %(prog)s simulation.h5              Convert all cycles
   %(prog)s simulation.h5 -c 5         Convert cycle 5
   %(prog)s simulation_p0.h5           Convert multi-processor files
+  %(prog)s simulation -a              Write ASCII instead of binary VTU
   %(prog)s simulation -v              Verbose output
         '''
     )
@@ -84,6 +85,10 @@ Examples:
                         default='all',
                         help='Element group to export (default: all elements)')
     
+    parser.add_argument('-a', '--ascii',
+                        help='Write ASCII VTU files (default: compressed binary)',
+                        action='store_true')
+
     parser.add_argument('-v', '--verbose', 
                         help='Increase output verbosity',
                         action='store_true')
@@ -116,13 +121,15 @@ Examples:
                 if args.verbose:
                     print(f"Converting all cycles ({h5file.cycleCount} total)")
                 cycles = h5file.saveAsVTU(prefix=args.prefix,
-                                          elemGroup=args.group)
+                                          elemGroup=args.group,
+                                          ascii=args.ascii)
             else:
                 if args.verbose:
                     print(f"Converting cycle {args.cycle}")
                 cycles = h5file.saveAsVTU(prefix=args.prefix,
                                           cycles=[args.cycle],
-                                          elemGroup=args.group)
+                                          elemGroup=args.group,
+                                          ascii=args.ascii)
             
             if args.verbose:
                 print(f"Successfully converted {len(cycles)} cycle(s)")
@@ -139,10 +146,12 @@ Examples:
                 h5file = oscar(proc_file)
                 
                 if args.cycle == -1:
-                    cycles = h5file.saveAsVTU(elemGroup=args.group)
+                    cycles = h5file.saveAsVTU(elemGroup=args.group,
+                                              ascii=args.ascii)
                 else:
                     cycles = h5file.saveAsVTU(cycles=[args.cycle],
-                                              elemGroup=args.group)
+                                              elemGroup=args.group,
+                                              ascii=args.ascii)
                 
                 if all_cycles is None:
                     all_cycles = cycles

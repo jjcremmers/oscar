@@ -49,7 +49,7 @@ Command-Line Options
 
 .. code-block:: text
 
-    usage: h5tovtk [-h] [-c N] [-p PREFIX] [-g GROUP] [-v] filename
+    usage: h5tovtk [-h] [-c N] [-p PREFIX] [-g GROUP] [-a] [-v] filename
 
     positional arguments:
       filename              HDF5 file name (with or without .h5 extension)
@@ -61,6 +61,7 @@ Command-Line Options
                             Output prefix for VTU files (default: use input filename)
       -g GROUP, --group GROUP
                 Element group to export (default: all elements)
+      -a, --ascii           Write ASCII VTU files (default: compressed binary)
       -v, --verbose         Increase output verbosity
 
 Output Files
@@ -70,6 +71,9 @@ The converter creates the following output files:
 
 **VTU Files**
   Individual unstructured grid files for each time step. Format: ``<prefix>_t<cycle>.vtu``
+
+  The data is stored as zlib compressed binary by default. Use ``--ascii`` for
+  human readable files, for example when debugging.
   
   Example: ``simulation_t1.vtu``, ``simulation_t2.vtu``, etc.
 

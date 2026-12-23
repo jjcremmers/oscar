@@ -50,6 +50,15 @@ Exports only the cells in the ``boundary`` element group. The resulting VTU file
 still contains the full node set, which can be useful for comparing subsets in
 ParaView without renumbering points.
 
+**ASCII output:**
+
+.. code-block:: bash
+
+    h5tovtk simulation.h5 --ascii
+
+Writes human readable VTU files. By default the data is stored as compressed
+binary, which is several times smaller and faster to load in ParaView.
+
 **Verbose output:**
 
 .. code-block:: bash
@@ -110,6 +119,9 @@ Converting to VTU Format
 
     # Export only a single element group
     h5file.saveAsVTU(prefix='boundary', elemGroup='boundary')
+
+    # Write human readable ASCII instead of compressed binary
+    h5file.saveAsVTU(prefix='debug', cycles=1, ascii=True)
 
 The ``elemGroup`` argument filters only the exported elements. All nodes and
 node-based datasets are still written to the VTU file.

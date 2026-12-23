@@ -11,7 +11,7 @@ import shutil
 import vtk
 import numpy as np
     
-from .VTKutils import insertElement
+from .VTKutils import insertElement, buildCells, setGridCells, toVTKArray, writeGrid
 
 familyNames = ["continuum", "interface", "surface", "beam", "shell"]
 
@@ -188,24 +188,29 @@ def writePVD( prefix , cycles , nProc = 1 ):
         print("writePVD: number of processros should by 1 or more.")
         raise RuntimeError    
     
-    pvdfile = open(prefix+".pvd", 'w')
+    # The VTU files are written next to the PVD file. ParaView resolves the
+    # file names relative to the PVD file, so only the base names are stored.
 
-    pvdfile.write("<VTKFile byte_order='LittleEndian' ")
-    pvdfile.write("type='Collection' version='0.1'>\n")
-    pvdfile.write("  <Collection>\n")
+    base = os.path.basename( prefix )
+
+    with open(prefix+".pvd", 'w') as pvdfile:
+
+        pvdfile.write("<VTKFile byte_order='LittleEndian' ")
+        pvdfile.write("type='Collection' version='0.1'>\n")
+        pvdfile.write("  <Collection>\n")
       
-    for iCyc in cycles:
-        if nProc == 1:
-            pvdfile.write("    <DataSet file='"+PVDfileName( prefix , iCyc )+"' ")
-            pvdfile.write("groups='' part='0' timestep='"+str(iCyc)+"'/>\n")
-        else:
-            for iProc in range(nProc):
-                pvdfile.write("    <DataSet file='" + 
-                                PVDfileName( prefix , iCyc , iProc )+"' ")
-                pvdfile.write("groups='' part='0' timestep='"+str(iCyc)+"'/>\n")         
+        for iCyc in cycles:
+            if nProc == 1:
+                pvdfile.write("    <DataSet file='"+PVDfileName( base , iCyc )+"' ")
+                pvdfile.write("groups='' part='0' timestep='"+str(iCyc)+"'/>\n")
+            else:
+                for iProc in range(nProc):
+                    pvdfile.write("    <DataSet file='" + 
+                                    PVDfileName( base , iCyc , iProc )+"' ")
+                    pvdfile.write("groups='' part='0' timestep='"+str(iCyc)+"'/>\n")         
                      
-    pvdfile.write("  </Collection>\n")
-    pvdfile.write("</VTKFile>\n")
+        pvdfile.write("  </Collection>\n")
+        pvdfile.write("</VTKFile>\n")
     
     
 #-------------------------------------------------------------------------------
@@ -1006,7 +1011,104 @@ class oscar():
 #
 #-------------------------------------------------------------------------------
       
-    def saveAsVTU( self , prefix : str = 'None' , cycles : int = -1 , elemGroup : str = 'all' ):
+    def buildGrid( self , cycle : int = None , elemGroup : str = 'all' ):
+        """Build a VTK unstructured grid of the mesh and data of one cycle.
+
+        The grid contains all nodes and node data, and the cells and cell data
+        of the elements in ``elemGroup``. It is built in memory and can be
+        written with :func:`oscar.VTKutils.writeGrid` or used directly in VTK
+        pipelines.
+
+        Args:
+            cycle (int, optional): Cycle to use. If None (default), the active
+                cycle is used, or cycle 1 when no cycle has been activated.
+            elemGroup (str, optional): Name of the element group to include.
+                If 'all' (default), all elements are included.
+
+        Returns:
+            vtkUnstructuredGrid: The grid.
+
+        Examples:
+            >>> oscarFile = oscar('simulation.h5')
+            >>> grid = oscarFile.buildGrid(cycle=5)
+            >>> print(grid.GetNumberOfCells())
+        """
+
+        if cycle is not None:
+            self.setCycle( cycle )
+        elif self.cycle < 1:
+            self.setCycle( 1 )
+
+        grid, _, _ = self._buildGrid( self.getElemGroup( elemGroup ) )
+
+        return grid
+
+#-------------------------------------------------------------------------------
+#
+#-------------------------------------------------------------------------------
+
+    def _buildGrid( self , elemIDs ):
+        """Build the grid of the active cycle for the given element indices.
+
+        Returns:
+            tuple: ``(grid, elemCount, nSkipped)``: the grid, the number of
+                exported elements per family and the number of elements
+                without a VTK representation.
+        """
+
+        elemIDs = np.asarray( elemIDs , dtype=np.int64 ).reshape(-1)
+
+        grid = vtk.vtkUnstructuredGrid()
+
+        # -- Nodes
+
+        points = vtk.vtkPoints()
+        points.SetData( toVTKArray( "Points" , self.getCoords3() ) )
+        grid.SetPoints( points )
+
+        # -- Elements. cellsPerElem is 0 for elements that cannot be
+        #    represented and 2 for interface elements.
+
+        cellTypes, cellOffsets, cellConn, cellsPerElem = \
+            buildCells( self.connectivity , self.offsets , self.familyIDs ,
+                        elemIDs , self.rank() )
+
+        setGridCells( grid , cellTypes , cellOffsets , cellConn )
+
+        families  = np.asarray( self.familyIDs )[elemIDs]
+        exported  = cellsPerElem > 0
+        elemCount = [ int( np.sum( exported & ( families == f ) ) )
+                      for f in range(len(familyNames)) ]
+        nSkipped  = int( np.sum( ~exported ) )
+
+        # -- Node data. 2D displacements are padded to 3D vectors.
+
+        for label in self.nodeDataSets():
+            data = np.asarray( self.getNodeData( label ) , dtype=np.float64 )
+
+            if label == "displacements" and data.ndim == 2 and data.shape[1] == 2:
+                data = np.hstack( ( data , np.zeros( (data.shape[0],1) ) ) )
+
+            grid.GetPointData().AddArray( toVTKArray( label , data ) )
+
+        # -- Element data. Values are repeated for elements that are stored
+        #    as more than one cell and dropped for skipped elements, so that
+        #    each array has one value per cell.
+
+        for label in self.elemDataSets():
+            data = np.asarray( self.getElemData( label ) , dtype=np.float64 )[elemIDs]
+            data = np.repeat( data , cellsPerElem , axis=0 )
+
+            grid.GetCellData().AddArray( toVTKArray( label , data ) )
+
+        return grid , elemCount , nSkipped
+
+#-------------------------------------------------------------------------------
+#
+#-------------------------------------------------------------------------------
+      
+    def saveAsVTU( self , prefix : str = 'None' , cycles : int = -1 ,
+                   elemGroup : str = 'all' , ascii : bool = False ):
         """Export data to VTK Unstructured Grid (VTU) format.
         
         Creates VTU files for visualization in ParaView or other VTK-compatible
@@ -1021,6 +1123,8 @@ class oscar():
                 'all' (default), all elements are exported. All mesh nodes and
                 node data are still written to the VTU file; only the elements
                 are filtered.
+            ascii (bool, optional): If True, write ASCII data. If False
+                (default), write zlib compressed binary data.
                 
         Returns:
             list: List of requested cycle numbers.
@@ -1036,138 +1140,41 @@ class oscar():
             >>> oscarFile.saveAsVTU(prefix='boundary', elemGroup='boundary')
             >>> # Missing groups produce no VTU files for that cycle
             >>> oscarFile.saveAsVTU(prefix='missing', elemGroup='does-not-exist')
-            >>> # Export single cycle
-            >>> oscarFile.saveAsVTU(cycles=3)
+            >>> # Export single cycle as readable ASCII
+            >>> oscarFile.saveAsVTU(cycles=3, ascii=True)
         """
     
         if prefix == 'None':
             prefix = self.prefix
-      
-        vtufiles = []
     
-        if cycles == -1:
-            cycles = np.arange(1,self.cycleCount+1)
-        elif type(cycles) == int:
-            cycles = [cycles]  
+        if isinstance( cycles , (int, np.integer) ):
+            if cycles == -1:
+                cycles = np.arange(1,self.cycleCount+1)
+            else:
+                cycles = [cycles]  
 
         plotCycles = []
       
         for iCyc in cycles:
             self.setCycle( iCyc )
-           
-            elemCount = len(familyNames)*[0]
 
-            elemIDs = list(self.getElemGroup(elemGroup))
+            elemIDs = self.getElemGroup( elemGroup )
 
             if len(elemIDs) == 0:
                 continue
 
             plotCycles.append(iCyc)
 
-            writer = vtk.vtkXMLUnstructuredGridWriter()
-  
-            vtufile = prefix+'_t'+str(iCyc)+".vtu"
-            
-            writer.SetFileName(vtufile)
-      
-            vtufiles.append(vtufile)
-  
-            grid = vtk.vtkUnstructuredGrid()
-  
-            # -- Read metadata
-    
-            points = vtk.vtkPoints()
-   
-            coordinates = self.getCoords3()
-
-            for crd in coordinates:
-                points.InsertNextPoint(crd)
-
-            grid.SetPoints(points)    
-    
-            #--Store elements-----------------------------
-
-            # Number of VTK cells per exported element: 0 if the element
-            # cannot be represented, 2 for interface elements.
-            cellsPerElem = np.zeros( len(elemIDs) , dtype=int )
-
-            for i,elemID in enumerate(elemIDs):
-                family = self.familyIDs[ elemID ]
-                if family < len(elemCount):
-                    cellsPerElem[i] = insertElement( grid , self.getElemNodes( elemID ) ,
-                                                     self.rank() , family )
-                    if cellsPerElem[i] > 0:
-                        elemCount[family] += 1
+            grid, elemCount, nSkipped = self._buildGrid( elemIDs )
 
             for ec,name in zip(elemCount,familyNames):
                 if ec > 0:
                     print(f"Stored {ec:d} {name:s} elements")
 
-            nSkipped = int( np.sum( cellsPerElem == 0 ) )
-
             if nSkipped > 0:
                 print(f"Skipped {nSkipped:d} elements without a VTK representation")
 
-            # -- Write nodedata
-
-            labels = self.nodeDataSets()
-
-            for label in labels:
-                data = np.asarray(self.getNodeData( label ))
-
-                d = vtk.vtkDoubleArray()
-                d.SetName( label )
-
-                if data.ndim == 2:
-                    if label == "displacements" and data.shape[1] == 2:
-                        newdata = np.zeros(shape=(data.shape[0],3))
-                        newdata[:,:-1] = data
-                        data = newdata
-
-                    d.SetNumberOfComponents(data.shape[1])
-
-                    for i,line in enumerate(data):
-                        for j,l in enumerate(line):
-                            d.InsertComponent( i , j , l )
-                else:
-                    d.SetNumberOfComponents(1)
-
-                    for i,l in enumerate(data):
-                        d.InsertComponent( i , 0 , l )
-
-                grid.GetPointData().AddArray( d )
-
-            # -- Write elemdata. Values are repeated for elements that are
-            #    stored as more than one cell and dropped for skipped elements,
-            #    so that each array has one value per cell.
-
-            labels = self.elemDataSets()
-
-            for label in labels:
-                data = np.asarray(self.getElemData( label ))[elemIDs]
-                data = np.repeat( data , cellsPerElem , axis=0 )
-
-                d = vtk.vtkDoubleArray()
-                d.SetName( label )
-
-                if data.ndim == 2:
-                    d.SetNumberOfComponents(data.shape[1])
-
-                    for i,line in enumerate(data):
-                        for j,l in enumerate(line):
-                            d.InsertComponent( i , j , l )
-                else:
-                    d.SetNumberOfComponents(1)
-
-                    for i,l in enumerate(data):
-                        d.InsertComponent( i , 0 , l )
-
-                grid.GetCellData().AddArray( d )
-
-            writer.SetInputData(grid)
-            writer.SetDataModeToAscii()
-
-            writer.Write()    
+            writeGrid( grid , prefix+'_t'+str(iCyc)+".vtu" , ascii=ascii )
                                              
         writePVD( prefix , plotCycles )
         
