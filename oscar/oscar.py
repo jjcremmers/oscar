@@ -11,7 +11,7 @@ import shutil
 import vtk
 import numpy as np
     
-from .VTKutils import insertElement, buildCells, setGridCells, toVTKArray, writeGrid
+from .VTKutils import insertElement, assembleGrid, writeGrid
 
 familyNames = ["continuum", "interface", "surface", "beam", "shell"]
 
@@ -157,7 +157,7 @@ def convertToDat( fileName , cycles = -1 ):
 #
 #-------------------------------------------------------------------------------
     
-def writePVD( prefix , cycles , nProc = 1 ):
+def writePVD( prefix , cycles , nProc = 1 , extension : str = "vtu" ):
     """Write a ParaView Data (PVD) file for a collection of VTU files.
     
     Creates a PVD file that references multiple VTU files for time series
@@ -168,7 +168,9 @@ def writePVD( prefix , cycles , nProc = 1 ):
         prefix (str): Prefix for the PVD filename and referenced VTU files.
         cycles (list): List of cycle (timestep) numbers to include.
         nProc (int, optional): Number of processors. If > 1, includes files from
-            multiple processors. Default is 1.
+            multiple processors, each as its own part. Default is 1.
+        extension (str, optional): Extension of the referenced files, 'vtu'
+            (default) or 'pvtu'.
             
     Returns:
         None
@@ -201,13 +203,13 @@ def writePVD( prefix , cycles , nProc = 1 ):
       
         for iCyc in cycles:
             if nProc == 1:
-                pvdfile.write("    <DataSet file='"+PVDfileName( base , iCyc )+"' ")
+                pvdfile.write("    <DataSet file='"+PVDfileName( base , iCyc , extension=extension )+"' ")
                 pvdfile.write("groups='' part='0' timestep='"+str(iCyc)+"'/>\n")
             else:
                 for iProc in range(nProc):
                     pvdfile.write("    <DataSet file='" + 
-                                    PVDfileName( base , iCyc , iProc )+"' ")
-                    pvdfile.write("groups='' part='0' timestep='"+str(iCyc)+"'/>\n")         
+                                    PVDfileName( base , iCyc , iProc , extension )+"' ")
+                    pvdfile.write("groups='' part='"+str(iProc)+"' timestep='"+str(iCyc)+"'/>\n")
                      
         pvdfile.write("  </Collection>\n")
         pvdfile.write("</VTKFile>\n")
@@ -218,7 +220,7 @@ def writePVD( prefix , cycles , nProc = 1 ):
 #-------------------------------------------------------------------------------
 
 
-def PVDfileName( prefix : str , iCyc :int , iProc : int = -1 ) -> str:
+def PVDfileName( prefix : str , iCyc :int , iProc : int = -1 , extension : str = "vtu" ) -> str:
     """Generate a VTU filename for use in PVD files.
     
     Creates a standardized filename for VTU files based on prefix, cycle number,
@@ -229,6 +231,7 @@ def PVDfileName( prefix : str , iCyc :int , iProc : int = -1 ) -> str:
         iCyc (int): Cycle (timestep) number.
         iProc (int, optional): Processor number. If -1 (default), creates a
             serial filename. Otherwise creates a parallel filename.
+        extension (str, optional): File extension, 'vtu' (default) or 'pvtu'.
             
     Returns:
         str: Formatted VTU filename.
@@ -244,11 +247,52 @@ def PVDfileName( prefix : str , iCyc :int , iProc : int = -1 ) -> str:
     """
     
     if iProc == -1:
-        return prefix + "_t" + str(iCyc) + ".vtu"
+        return prefix + "_t" + str(iCyc) + "." + extension
     else:
-        return prefix + "_p" + str(iProc) + "_t" + str(iCyc) + ".vtu"     
+        return prefix + "_p" + str(iProc) + "_t" + str(iCyc) + "." + extension
             
             
+#-------------------------------------------------------------------------------
+#
+#-------------------------------------------------------------------------------
+
+
+def _selectsAll( index ) -> bool:
+    """True if an index argument is the integer -1, meaning 'all'.
+
+    Lists and arrays of indices are never 'all', also when they hold -1.
+    """
+
+    return isinstance( index , (int, np.integer) ) and index == -1
+
+def familySummary( families , cellsPerElem ):
+    """Count the exported elements per family and the skipped elements.
+
+    Args:
+        families (array): Family ID of each element.
+        cellsPerElem (array): Number of VTK cells created for each element.
+
+    Returns:
+        tuple: ``(elemCount, nSkipped)``.
+    """
+
+    families  = np.asarray( families )
+    exported  = np.asarray( cellsPerElem ) > 0
+    elemCount = [ int( np.sum( exported & ( families == f ) ) )
+                  for f in range(len(familyNames)) ]
+
+    return elemCount , int( np.sum( ~exported ) )
+
+def printSummary( elemCount , nSkipped ) -> None:
+    """Print the element counts returned by :func:`familySummary`."""
+
+    for ec,name in zip(elemCount,familyNames):
+        if ec > 0:
+            print(f"Stored {ec:d} {name:s} elements")
+
+    if nSkipped > 0:
+        print(f"Skipped {nSkipped:d} elements without a VTK representation")
+
 #-------------------------------------------------------------------------------
 #
 #-------------------------------------------------------------------------------
@@ -327,6 +371,26 @@ class oscar():
                                 
         if 'nodes' in self.f.keys():
             self.coordinates  = self.f['nodes']['coordinates']                  
+
+#-------------------------------------------------------------------------------
+#
+#-------------------------------------------------------------------------------
+
+    def close( self ) -> None:
+        """Close the HDF5 file.
+
+        Examples:
+            >>> with oscar('simulation.h5') as oscarFile:
+            ...     oscarFile.saveAsVTU()
+        """
+
+        self.f.close()
+
+    def __enter__( self ):
+        return self
+
+    def __exit__( self , *args ):
+        self.close()
 
 #-------------------------------------------------------------------------------
 #
@@ -417,7 +481,7 @@ class oscar():
             >>> nodes_coord = oscarFile.getCoords([0, 5, 10])
         """
       
-        if nodeID == -1:
+        if _selectsAll( nodeID ):
             return self.coordinates[:]
         else:
             return self.coordinates[nodeID]
@@ -686,12 +750,7 @@ class oscar():
         if nodeGroup == 'all':
             return self.coordinates.shape[0]
         else:
-            if 'nodes' in self.f.keys():        
-                grp = self.f['nodeGroups']
-            else:
-                grp = self.data['nodeGroups']
-            
-            return len(grp[nodeGroup])
+            return len(self.getNodeGroup(nodeGroup))
             
 #-------------------------------------------------------------------------------
 #
@@ -764,10 +823,9 @@ class oscar():
             >>> print(groups)  # ['fixed', 'loaded', 'free']
         """
     
-        if 'nodes' in self.f.keys():                           
-            return list(self.f['nodeGroups'].keys())
-        else:
-            return list(self.data['nodeGroups'].keys())
+        grp = self._nodeGroups()
+
+        return [] if grp is None else list(grp.keys())
 
 #-------------------------------------------------------------------------------
 #
@@ -788,12 +846,22 @@ class oscar():
             >>> print(f"Fixed nodes: {fixed_nodes}")
         """
 
-        if 'nodes' in self.f.keys():                               
-            grp = self.f['nodeGroups']        
-        else:
-            grp = self.data['nodeGroups']
+        grp = self._nodeGroups()
+
+        if grp is None:
+            raise KeyError(f"No node groups in this file (asked for '{name}').")
             
         return grp[name][:]
+
+    def _nodeGroups( self ):
+        """Return the nodeGroups HDF5 group of the active cycle, the file
+        level one, or None."""
+
+        if 'nodeGroups' in self.data.keys():
+            return self.data['nodeGroups']
+        if 'nodeGroups' in self.f.keys():
+            return self.f['nodeGroups']
+        return None
 
 #-------------------------------------------------------------------------------
 #
@@ -912,7 +980,7 @@ class oscar():
         grp  = self.data['nodeData']
         dset = grp[label]
     
-        if nodeID == -1:
+        if _selectsAll( nodeID ):
           return dset
         else:
             if dset.ndim == 1:
@@ -948,7 +1016,7 @@ class oscar():
         grp  = self.data['elementData']
         dset = grp[label]
     
-        if elemID == -1:
+        if _selectsAll( elemID ):
             return dset
         else:
             if dset.ndim == 1:
@@ -1058,57 +1126,48 @@ class oscar():
 
         elemIDs = np.asarray( elemIDs , dtype=np.int64 ).reshape(-1)
 
-        grid = vtk.vtkUnstructuredGrid()
+        nodeData = [ ( label , self._paddedNodeData( label ) )
+                     for label in self.nodeDataSets() ]
+        nodeData += list( self._extraNodeData().items() )
 
-        # -- Nodes
+        elemData = [ ( label , np.asarray( self.getElemData( label ) , dtype=np.float64 )[elemIDs] )
+                     for label in self.elemDataSets() ]
+        elemData += list( self._extraElemData( elemIDs ).items() )
 
-        points = vtk.vtkPoints()
-        points.SetData( toVTKArray( "Points" , self.getCoords3() ) )
-        grid.SetPoints( points )
+        grid, cellsPerElem = assembleGrid( self.getCoords3() , self.connectivity ,
+                                           self.offsets , self.familyIDs , elemIDs ,
+                                           self.rank() , nodeData , elemData )
 
-        # -- Elements. cellsPerElem is 0 for elements that cannot be
-        #    represented and 2 for interface elements.
-
-        cellTypes, cellOffsets, cellConn, cellsPerElem = \
-            buildCells( self.connectivity , self.offsets , self.familyIDs ,
-                        elemIDs , self.rank() )
-
-        setGridCells( grid , cellTypes , cellOffsets , cellConn )
-
-        families  = np.asarray( self.familyIDs )[elemIDs]
-        exported  = cellsPerElem > 0
-        elemCount = [ int( np.sum( exported & ( families == f ) ) )
-                      for f in range(len(familyNames)) ]
-        nSkipped  = int( np.sum( ~exported ) )
-
-        # -- Node data. 2D displacements are padded to 3D vectors.
-
-        for label in self.nodeDataSets():
-            data = np.asarray( self.getNodeData( label ) , dtype=np.float64 )
-
-            if label == "displacements" and data.ndim == 2 and data.shape[1] == 2:
-                data = np.hstack( ( data , np.zeros( (data.shape[0],1) ) ) )
-
-            grid.GetPointData().AddArray( toVTKArray( label , data ) )
-
-        # -- Element data. Values are repeated for elements that are stored
-        #    as more than one cell and dropped for skipped elements, so that
-        #    each array has one value per cell.
-
-        for label in self.elemDataSets():
-            data = np.asarray( self.getElemData( label ) , dtype=np.float64 )[elemIDs]
-            data = np.repeat( data , cellsPerElem , axis=0 )
-
-            grid.GetCellData().AddArray( toVTKArray( label , data ) )
+        elemCount, nSkipped = familySummary( np.asarray( self.familyIDs )[elemIDs] ,
+                                             cellsPerElem )
 
         return grid , elemCount , nSkipped
+
+    def _paddedNodeData( self , label : str ):
+        """Node data as float64; 2D displacements are padded to 3D vectors."""
+
+        data = np.asarray( self.getNodeData( label ) , dtype=np.float64 )
+
+        if label == "displacements" and data.ndim == 2 and data.shape[1] == 2:
+            data = np.hstack( ( data , np.zeros( (data.shape[0],1) ) ) )
+
+        return data
+
+    def _extraNodeData( self ) -> dict:
+        """Extra point arrays for VTU output; none for a single file."""
+        return {}
+
+    def _extraElemData( self , elemIDs ) -> dict:
+        """Extra cell arrays for VTU output; none for a single file."""
+        return {}
 
 #-------------------------------------------------------------------------------
 #
 #-------------------------------------------------------------------------------
       
     def saveAsVTU( self , prefix : str = 'None' , cycles : int = -1 ,
-                   elemGroup : str = 'all' , ascii : bool = False ):
+                   elemGroup : str = 'all' , ascii : bool = False ,
+                   pvd : bool = True ):
         """Export data to VTK Unstructured Grid (VTU) format.
         
         Creates VTU files for visualization in ParaView or other VTK-compatible
@@ -1125,9 +1184,11 @@ class oscar():
                 are filtered.
             ascii (bool, optional): If True, write ASCII data. If False
                 (default), write zlib compressed binary data.
+            pvd (bool, optional): If True (default), also write <prefix>.pvd.
                 
         Returns:
-            list: List of requested cycle numbers.
+            list: Cycle numbers for which a VTU file was written. Cycles in
+                which ``elemGroup`` has no elements are left out.
             
         Examples:
             >>> oscarFile = oscar('simulation.h5')
@@ -1167,18 +1228,14 @@ class oscar():
 
             grid, elemCount, nSkipped = self._buildGrid( elemIDs )
 
-            for ec,name in zip(elemCount,familyNames):
-                if ec > 0:
-                    print(f"Stored {ec:d} {name:s} elements")
-
-            if nSkipped > 0:
-                print(f"Skipped {nSkipped:d} elements without a VTK representation")
+            printSummary( elemCount , nSkipped )
 
             writeGrid( grid , prefix+'_t'+str(iCyc)+".vtu" , ascii=ascii )
-                                             
-        writePVD( prefix , plotCycles )
+
+        if pvd:                                     
+            writePVD( prefix , plotCycles )
         
-        return cycles
+        return [ int(c) for c in plotCycles ]
 
 #-------------------------------------------------------------------------------
 #  saveAsDat

@@ -321,6 +321,96 @@ def toVTKArray( name : str , data ):
 #
 #-------------------------------------------------------------------------------
 
+def toVTKIdArray( name : str , data ):
+
+    '''
+    Convert a 1D integer numpy array to a named ``vtkIdTypeArray``.
+
+    Args:
+        name (str): Array name.
+        data (array): Integer values, shape ``(n,)``.
+
+    Returns:
+        vtkIdTypeArray: Deep copy of the data.
+    '''
+
+    array = numpy_to_vtkIdTypeArray( np.ascontiguousarray( data , dtype=np.int64 ) , deep=True )
+    array.SetName( name )
+
+    return array
+
+#-------------------------------------------------------------------------------
+#  assembleGrid
+#-------------------------------------------------------------------------------
+
+def _toArray( name , data ):
+
+    data = np.asarray( data )
+
+    if data.dtype.kind in 'iu' and data.ndim == 1:
+        return toVTKIdArray( name , data )
+
+    return toVTKArray( name , data )
+
+def assembleGrid( coords3 , connectivity , offsets , familyIDs , elemIndices ,
+                  rank : int , nodeData = () , elemData = () ,
+                  globalNodeIds = None ):
+
+    '''
+    Build a ``vtkUnstructuredGrid`` from mesh arrays and field data.
+
+    Args:
+        coords3 (array): Node coordinates, shape ``(nNodes, 3)``.
+        connectivity (array): Flat array of node indices of all elements.
+        offsets (array): End offset of each element in ``connectivity``.
+        familyIDs (array): Family ID of each element.
+        elemIndices (array): Indices of the elements to include.
+        rank (int): Spatial dimension (2 or 3).
+        nodeData (iterable, optional): ``(name, values)`` pairs with one value
+            (or row) per node.
+        elemData (iterable, optional): ``(name, values)`` pairs with one value
+            (or row) per element in ``elemIndices``. Values are repeated for
+            elements that are stored as more than one cell and dropped for
+            skipped elements, so that each array has one value per cell.
+        globalNodeIds (array, optional): Global ID of every node. Stored as the
+            ``GlobalNodeIds`` point array and marked as the global IDs of the
+            grid, which ParaView uses to match nodes between pieces.
+
+    Returns:
+        tuple: ``(grid, cellsPerElem)``: the grid and the number of cells
+            created for each element in ``elemIndices``.
+
+    Integer arrays are stored as ``vtkIdTypeArray``, all others as
+    ``vtkDoubleArray``.
+    '''
+
+    grid = vtk.vtkUnstructuredGrid()
+
+    points = vtk.vtkPoints()
+    points.SetData( toVTKArray( "Points" , coords3 ) )
+    grid.SetPoints( points )
+
+    cellTypes, cellOffsets, cellConn, cellsPerElem = \
+        buildCells( connectivity , offsets , familyIDs , elemIndices , rank )
+
+    setGridCells( grid , cellTypes , cellOffsets , cellConn )
+
+    for name, values in nodeData:
+        grid.GetPointData().AddArray( _toArray( name , values ) )
+
+    if globalNodeIds is not None:
+        grid.GetPointData().SetGlobalIds( toVTKIdArray( "GlobalNodeIds" , globalNodeIds ) )
+
+    for name, values in elemData:
+        values = np.repeat( np.asarray( values ) , cellsPerElem , axis=0 )
+        grid.GetCellData().AddArray( _toArray( name , values ) )
+
+    return grid , cellsPerElem
+
+#-------------------------------------------------------------------------------
+#
+#-------------------------------------------------------------------------------
+
 def writeGrid( grid , fileName : str , ascii : bool = False ) -> None:
 
     '''
@@ -356,3 +446,70 @@ def writeGrid( grid , fileName : str , ascii : bool = False ) -> None:
     if writer.GetErrorCode() != 0:
         reason = vtk.vtkErrorCode.GetStringFromErrorCode( writer.GetErrorCode() )
         raise RuntimeError(f"writeGrid: could not write '{fileName}': {reason}.")
+
+#-------------------------------------------------------------------------------
+#  writePVTU
+#-------------------------------------------------------------------------------
+
+_XML_TYPES = {
+    vtk.VTK_DOUBLE        : "Float64",
+    vtk.VTK_FLOAT         : "Float32",
+    vtk.VTK_ID_TYPE       : "Int%d" % ( 8 * vtk.vtkIdTypeArray().GetDataTypeSize() ),
+    vtk.VTK_LONG_LONG     : "Int64",
+    vtk.VTK_INT           : "Int32",
+    vtk.VTK_UNSIGNED_CHAR : "UInt8",
+}
+
+def _pDataArrays( dsa , tag : str , indent : str ) -> str:
+
+    attrs = ""
+    globalIds = dsa.GetGlobalIds()
+
+    if globalIds is not None and globalIds.GetName():
+        attrs = ' GlobalIds="%s"' % globalIds.GetName()
+
+    lines = [ indent + "<%s%s>" % ( tag , attrs ) ]
+
+    for i in range( dsa.GetNumberOfArrays() ):
+        array = dsa.GetAbstractArray(i)
+        lines.append( indent + '  <PDataArray type="%s" Name="%s" NumberOfComponents="%d"/>'
+                      % ( _XML_TYPES[array.GetDataType()] , array.GetName() ,
+                          array.GetNumberOfComponents() ) )
+
+    lines.append( indent + "</%s>" % tag )
+
+    return "\n".join( lines )
+
+def writePVTU( fileName : str , pieceFiles : list , grid ) -> None:
+
+    '''
+    Write a parallel VTU (``.pvtu``) file that combines VTU pieces.
+
+    ParaView opens the ``.pvtu`` file as one dataset made of the pieces.
+
+    Args:
+        fileName (str): Output file name, normally ending in ``.pvtu``.
+        pieceFiles (list): File names of the pieces, relative to the
+            directory of ``fileName``.
+        grid: One of the pieces (``vtkUnstructuredGrid``); its arrays describe
+            the arrays of all pieces.
+    '''
+
+    points = grid.GetPoints().GetData()
+
+    lines = [ '<?xml version="1.0"?>' ,
+              '<VTKFile type="PUnstructuredGrid" version="0.1" byte_order="LittleEndian">' ,
+              '  <PUnstructuredGrid GhostLevel="0">' ,
+              _pDataArrays( grid.GetPointData() , "PPointData" , "    " ) ,
+              _pDataArrays( grid.GetCellData()  , "PCellData"  , "    " ) ,
+              '    <PPoints>' ,
+              '      <PDataArray type="%s" NumberOfComponents="3"/>' % _XML_TYPES[points.GetDataType()] ,
+              '    </PPoints>' ]
+
+    for piece in pieceFiles:
+        lines.append( '    <Piece Source="%s"/>' % piece )
+
+    lines += [ '  </PUnstructuredGrid>' , '</VTKFile>' , '' ]
+
+    with open( fileName , 'w' ) as f:
+        f.write( "\n".join( lines ) )

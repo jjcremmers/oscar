@@ -169,6 +169,24 @@ Complete RVE Example
     print(f"  Poisson's ratios: {nu}")
     print(f"  Stiffness matrix shape: {C.shape}")
 
+Parallel Module
+---------------
+
+The ``parallel`` module reads and converts the partition files of parallel
+simulations; see :ref:`parallel-files`.
+
+.. autofunction:: oscar.parallel.convert
+
+.. autofunction:: oscar.parallel.convertParallel
+
+.. autofunction:: oscar.parallel.findPartitionFiles
+
+.. autofunction:: oscar.parallel.detectInput
+
+.. autoclass:: oscar.parallel.ParallelOscar
+   :members: setCycle, getNodeData, getElemData, getElemGroup, getNodeGroup, buildPieceGrid, close
+   :show-inheritance:
+
 VTK Utilities Module
 --------------------
 
@@ -188,6 +206,10 @@ Functions
 .. autofunction:: oscar.VTKutils.toVTKArray
 
 .. autofunction:: oscar.VTKutils.writeGrid
+
+.. autofunction:: oscar.VTKutils.assembleGrid
+
+.. autofunction:: oscar.VTKutils.writePVTU
 
 Building a grid in memory
 ~~~~~~~~~~~~~~~~~~~~~~~~~

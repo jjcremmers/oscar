@@ -150,6 +150,8 @@ For Representative Volume Element homogenization:
 * Examples: "thermalCond", "stresses", "density", "specificCapac"
 * Can be scalar values or arrays
 
+.. _parallel-files:
+
 Multi-Processor Files
 ~~~~~~~~~~~~~~~~~~~~~~
 
@@ -163,7 +165,33 @@ For parallel simulations, data is distributed across multiple files:
     ...
     simulation_pN.h5  ← Processor N partition
 
-Each file contains the same structure but with a subset of the mesh and data.
+Each file has the same structure as a single file, with the elements of one
+partition:
+
+* ``connectivity`` holds local, 0-based node indices of the file.
+* ``nodeIDs`` and ``elementIDs`` hold global IDs, the same in every file.
+* Nodes on a partition boundary are stored in every partition that uses them.
+  Their coordinates and displacements are equal in all files.
+* Nodal values that the solver averages from elements, such as stresses, are
+  averaged over the elements of the own partition only, so they differ
+  between partitions at boundary nodes.
+* Node and element groups hold local 0-based indices and are only present in
+  the partitions that have members.
+
+``ParallelOscar`` and ``h5tovtk`` merge the partitions as follows:
+
+* Nodes are matched on ``nodeIDs`` and ordered by ID.
+* Elements are matched on ``elementIDs`` and ordered by ID. An element stored
+  in more than one partition is kept once, from the lowest rank.
+* At a shared node each partition's value is weighted by the number of its
+  elements that contain the node. This gives the same result as a serial run
+  when the solver averages element contributions with equal weights, and
+  leaves continuous fields such as displacements unchanged.
+* Groups are merged and refer to the merged nodes and elements.
+
+Merged VTU files have four extra arrays: ``nodeID`` and ``nRanks`` (number of
+partitions that hold the node, more than 1 on boundaries) per point, and
+``elementID`` and ``partition`` (rank) per cell.
 
 Data Access Pattern
 ~~~~~~~~~~~~~~~~~~~

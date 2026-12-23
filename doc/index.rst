@@ -49,18 +49,25 @@ Command-Line Options
 
 .. code-block:: text
 
-    usage: h5tovtk [-h] [-c N] [-p PREFIX] [-g GROUP] [-a] [-v] filename
+    usage: h5tovtk [-h] [-c CYCLES] [-p PREFIX] [-o OUTDIR] [-g GROUP]
+                   [-m {merge,pvtu,pieces}] [-j N] [-a] [-v] filename
 
     positional arguments:
       filename              HDF5 file name (with or without .h5 extension)
 
     optional arguments:
       -h, --help            show this help message and exit
-      -c N, --cycle N       Specific cycle number to convert (default: all cycles)
+      -c CYCLES, --cycle CYCLES
+                            Cycles to convert, e.g. 5 or 1,5,10-20 (default: all cycles)
       -p PREFIX, --prefix PREFIX
                             Output prefix for VTU files (default: use input filename)
+      -o OUTDIR, --outdir OUTDIR
+                            Output directory, created if needed (default: current directory)
       -g GROUP, --group GROUP
-                Element group to export (default: all elements)
+                            Element group to export (default: all elements)
+      -m {merge,pvtu,pieces}, --mode {merge,pvtu,pieces}
+                            Output for multi-processor files (default: merge)
+      -j N, --jobs N        Number of processes that convert cycles in parallel (default: 1)
       -a, --ascii           Write ASCII VTU files (default: compressed binary)
       -v, --verbose         Increase output verbosity
 
@@ -84,10 +91,18 @@ The converter creates the following output files:
   Example: ``simulation.pvd``
 
 **Multi-processor outputs**
-  For parallel simulations, files are organized by processor:
-  
-  * ``<prefix>_p<proc>_t<cycle>.vtu`` - Individual processor/cycle files
-  * ``<prefix>.pvd`` - Combined time series for all processors
+  The partition files ``<prefix>_p<k>.h5`` of a parallel simulation are
+  detected automatically. The ``--mode`` option selects the output:
+
+  * ``merge`` (default): ``<prefix>_t<cycle>.vtu``, one file per cycle with
+    the partitions merged into one mesh.
+  * ``pvtu``: ``<prefix>_p<k>_t<cycle>.vtu`` per partition and
+    ``<prefix>_t<cycle>.pvtu``, which ParaView opens as one dataset.
+  * ``pieces``: ``<prefix>_p<k>_t<cycle>.vtu`` per partition as stored in the
+    files, each a separate part in the PVD file.
+
+  In every mode ``<prefix>.pvd`` holds the time series. See
+  :ref:`parallel-files` for how partitions are merged.
 
 Opening in ParaView
 ~~~~~~~~~~~~~~~~~~~
@@ -150,9 +165,10 @@ If you get permission errors when writing output files:
 
 For very large HDF5 files:
 
-* Convert specific cycles instead of all at once
-* Process multi-processor files separately
-* Ensure adequate RAM is available
+* Convert specific cycles instead of all at once, e.g. ``-c 1-10``
+* Use ``--mode pvtu`` for multi-processor files, so that ParaView can load
+  the pieces in parallel
+* Ensure adequate RAM is available; each ``--jobs`` process holds one cycle
 
 Python API
 ~~~~~~~~~~

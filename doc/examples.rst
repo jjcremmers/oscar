@@ -69,15 +69,30 @@ Shows detailed progress information during conversion.
 
 **Multi-processor files:**
 
-For simulations run on multiple processors, the files are typically named with a ``_p#`` suffix
-(e.g., ``simulation_p0.h5``, ``simulation_p1.h5``, etc.). Simply use the base name::
+For simulations run on multiple processors, the files are named with a ``_p#`` suffix
+(e.g., ``simulation_p0.h5``, ``simulation_p1.h5``, etc.). Use the base name or
+any of the files::
 
     h5tovtk simulation
+    h5tovtk simulation_p0.h5
 
-The tool automatically detects all processor files and creates:
+The tool detects all processor files and merges them into one mesh per cycle:
+``simulation_t1.vtu``, ``simulation_t2.vtu``, ... and ``simulation.pvd``.
 
-* Individual VTU files for each processor and cycle
-* A combined PVD file for parallel visualization
+Other output modes::
+
+    h5tovtk simulation --mode pvtu      # one piece per processor + simulation_t<c>.pvtu
+    h5tovtk simulation --mode pieces    # the processor files as stored
+
+**Cycle selection, output directory and parallel conversion:**
+
+.. code-block:: bash
+
+    h5tovtk simulation -c 1,5,10-20 -o results -j 4
+
+Converts cycles 1, 5 and 10 to 20 into the directory ``results`` with 4
+processes. Extra processes pay off when there are many cycles; each process
+needs a few seconds to start.
 
 Python API Examples
 -------------------
@@ -436,33 +451,22 @@ Batch Processing
 Parallel File Processing
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
+``ParallelOscar`` reads the partition files of a parallel simulation as one
+model. It has the same methods as ``oscar``:
+
 .. code-block:: python
 
-    from oscar import oscar, writePVD
-    import os
-    
-    # Base name for parallel simulation
-    prefix = 'parallel_sim'
-    
-    # Detect number of processors
-    nProc = 0
-    while os.path.exists(f'{prefix}_p{nProc}.h5'):
-        nProc += 1
-    
-    print(f"Found {nProc} processor files")
-    
-    # Process each processor file
-    all_cycles = None
-    for iProc in range(nProc):
-        proc_file = f'{prefix}_p{iProc}.h5'
-        print(f"Processing processor {iProc}...")
-        
-        h5file = oscar(proc_file)
-        cycles = h5file.saveAsVTU()
-        
-        if all_cycles is None:
-            all_cycles = cycles
-    
-    # Create combined PVD file
-    writePVD(prefix, all_cycles, nProc)
-    print(f"Created combined PVD file: {prefix}.pvd")
+    from oscar import ParallelOscar, convert
+
+    with ParallelOscar('parallel_sim') as model:
+        print(f"{model.nProc} partitions, {model.nodeCount()} nodes, "
+              f"{model.elemCount()} elements")
+
+        model.setCycle(5)
+        stress = model.getNodeData('S22')     # merged over the partitions
+        shared = model.nRanks > 1             # nodes on partition boundaries
+
+        model.saveAsVTU(prefix='merged', cycles=[1, 5])
+
+    # Or convert directly, in any of the modes of h5tovtk
+    convert('parallel_sim', mode='pvtu', outPrefix='results/sim', jobs=4)
