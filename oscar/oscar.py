@@ -109,8 +109,8 @@ def convertToVTU( fileName , cycles = -1 , elemGroup : str = 'all' ):
         >>> convertToVTU('simulation', cycles=3)
     """
     
-    oscarFile = oscar( fileName , cycles )
-  
+    oscarFile = oscar( fileName )
+
     oscarFile.saveAsVTU(cycles=cycles, elemGroup=elemGroup)
   
 #-------------------------------------------------------------------------------
@@ -121,27 +121,37 @@ def convertToDat( fileName , cycles = -1 ):
     """Convert an oscar HDF5 file to Dawn DAT format.
     
     Converts the specified oscar .h5 file to Dawn DAT format.
-    The DAT file is written to disk as fileName.dat.
-    
+
     Args:
         fileName (str): The name of the h5 file (with or without .h5 extension).
-        cycles (int or list, optional): List or integer of cycle numbers to convert.
-            If -1 (default), all cycles are converted.
-                     
+        cycles (int or list, optional): Cycle number(s) to convert.
+            If -1 (default), the undeformed mesh is written to <prefix>.dat.
+            If an integer, the deformed mesh of that cycle is written to
+            <prefix>.dat. If a list, one file <prefix>_t<cycle>.dat is
+            written per cycle.
+
     Returns:
         None
-        
+
     Examples:
-        >>> # Convert all cycles to DAT format
+        >>> # Write the undeformed mesh
         >>> convertToDat('simulation.h5')
-        
-        >>> # Convert specific cycles
+
+        >>> # Write the deformed mesh of cycle 10
+        >>> convertToDat('simulation.h5', cycles=10)
+
+        >>> # Write specific cycles to separate files
         >>> convertToDat('simulation', cycles=[1, 10, 20])
     """
-    
-    oscarFile = oscar( fileName , cycles )
-  
-    oscarFile.saveAsDat()
+
+    oscarFile = oscar( fileName )
+
+    if isinstance( cycles , (int, np.integer) ):
+        oscarFile.saveAsDat( cycle = int(cycles) )
+    else:
+        for iCyc in cycles:
+            oscarFile.saveAsDat( fileName = oscarFile.prefix + "_t" + str(iCyc) + ".dat",
+                                 cycle    = int(iCyc) )
   
 #-------------------------------------------------------------------------------
 #
@@ -1077,62 +1087,82 @@ class oscar():
     
             #--Store elements-----------------------------
 
-            for elemID in elemIDs:
+            # Number of VTK cells per exported element: 0 if the element
+            # cannot be represented, 2 for interface elements.
+            cellsPerElem = np.zeros( len(elemIDs) , dtype=int )
+
+            for i,elemID in enumerate(elemIDs):
                 family = self.familyIDs[ elemID ]
                 if family < len(elemCount):
-                    insertElement( grid , self.getElemNodes( elemID ) , self.rank() , family )
-                    elemCount[family] += 1
+                    cellsPerElem[i] = insertElement( grid , self.getElemNodes( elemID ) ,
+                                                     self.rank() , family )
+                    if cellsPerElem[i] > 0:
+                        elemCount[family] += 1
 
             for ec,name in zip(elemCount,familyNames):
                 if ec > 0:
                     print(f"Stored {ec:d} {name:s} elements")
-            
+
+            nSkipped = int( np.sum( cellsPerElem == 0 ) )
+
+            if nSkipped > 0:
+                print(f"Skipped {nSkipped:d} elements without a VTK representation")
+
             # -- Write nodedata
-  
+
             labels = self.nodeDataSets()
-      
-            for label in labels:            
-                data = np.asarray(self.getNodeData( label ))
-                if data.ndim == 2:
-                    if label == "displacements":
-                        if data.shape[1] == 2:
-                            newdata = np.zeros(shape=(data.shape[0],3))
-                            newdata[:,:-1] = data
-                            data = newdata
-             												
-                        d = vtk.vtkDoubleArray()
-                        d.SetName( label )
-                        d.SetNumberOfComponents(data.shape[1])
-                				
-                        for i,line in enumerate(data):
-                            for j,l in enumerate(line):
-                                d.InsertComponent( i , j , l )
-                				        
-                else:
-                    d = vtk.vtkDoubleArray()
-                    d.SetName( label )
-                    d.SetNumberOfComponents(1)
-                    
-                    for i,l in enumerate(data):
-                        d.InsertComponent( i , 0 , l )
-                        
-                grid.GetPointData().AddArray( d )
-        
-            # -- Write elemdata
-  
-            labels = self.elemDataSets()
-      
+
             for label in labels:
-                data = np.asarray(self.getElemData( label , elemIDs ))
-             
+                data = np.asarray(self.getNodeData( label ))
+
                 d = vtk.vtkDoubleArray()
                 d.SetName( label )
-                d.SetNumberOfComponents(1)
-            
-                for i,l in enumerate(data):        
-                    d.InsertComponent( i , 0 , l )
-                   
-                grid.GetCellData().AddArray( d )        
+
+                if data.ndim == 2:
+                    if label == "displacements" and data.shape[1] == 2:
+                        newdata = np.zeros(shape=(data.shape[0],3))
+                        newdata[:,:-1] = data
+                        data = newdata
+
+                    d.SetNumberOfComponents(data.shape[1])
+
+                    for i,line in enumerate(data):
+                        for j,l in enumerate(line):
+                            d.InsertComponent( i , j , l )
+                else:
+                    d.SetNumberOfComponents(1)
+
+                    for i,l in enumerate(data):
+                        d.InsertComponent( i , 0 , l )
+
+                grid.GetPointData().AddArray( d )
+
+            # -- Write elemdata. Values are repeated for elements that are
+            #    stored as more than one cell and dropped for skipped elements,
+            #    so that each array has one value per cell.
+
+            labels = self.elemDataSets()
+
+            for label in labels:
+                data = np.asarray(self.getElemData( label ))[elemIDs]
+                data = np.repeat( data , cellsPerElem , axis=0 )
+
+                d = vtk.vtkDoubleArray()
+                d.SetName( label )
+
+                if data.ndim == 2:
+                    d.SetNumberOfComponents(data.shape[1])
+
+                    for i,line in enumerate(data):
+                        for j,l in enumerate(line):
+                            d.InsertComponent( i , j , l )
+                else:
+                    d.SetNumberOfComponents(1)
+
+                    for i,l in enumerate(data):
+                        d.InsertComponent( i , 0 , l )
+
+                grid.GetCellData().AddArray( d )
 
             writer.SetInputData(grid)
             writer.SetDataModeToAscii()
@@ -1173,10 +1203,14 @@ class oscar():
             >>> oscarFile.saveAsDat('model.dat', cycle=5, output='pyfem')
         """
     
+        if output not in ( 'dawn' , 'pyfem' ):
+            raise ValueError(f"saveAsDat: unknown output format '{output}', "
+                              "use 'dawn' or 'pyfem'.")
+
         if fileName == 'None':
             fileName = self.prefix + '.dat'
-        
-        deformed = True    
+
+        deformed = True
         
         if cycle == -1:
             deformed = False
@@ -1203,38 +1237,30 @@ class oscar():
            
         datFile.write("<Elements>\n\n")
     
-        if output == 'dawn':       
-            for elemID in np.arange(self.elemCount()):     
+        if output == 'dawn':
+            for elemID in range(self.elemCount()):
                 datFile.write("  %d" %elemID )
-                elemNodes = self.getElemNodes(elemID)
-      
-                for iNod in elemNodes:
+
+                for iNod in self.getElemNodes(elemID):
                     datFile.write("  %d" %iNod )
 
-            datFile.write(" ;\n")       
-    
-        elif output == 'pyfem':    
-            elemGroups = self.getElemGroupNames()
-  
-        k = 0
+                datFile.write(" ;\n")
 
-        elemGroups = ['all']
-             
-        for grp in elemGroups:
-            elemIDs = self.getElemGroup( grp )      
-            for elemID in elemIDs:
-                datFile.write("  %d %s" %(k,grp) )
-                elemNodes = self.getElemNodes(elemID)
-      
-                for iNod in elemNodes:
-                    datFile.write("  %d" %iNod )
-                    datFile.write(" ;\n")      
-          
-                k = k+1
-        else:
-            print("Error") 
-                  
-        datFile.write("</Elements>\n")      
+        elif output == 'pyfem':
+            k = 0
+
+            for grp in ['all']:
+                for elemID in self.getElemGroup( grp ):
+                    datFile.write("  %d %s" %(k,grp) )
+
+                    for iNod in self.getElemNodes(elemID):
+                        datFile.write("  %d" %iNod )
+
+                    datFile.write(" ;\n")
+
+                    k = k+1
+
+        datFile.write("</Elements>\n")
         
         nodeGroups = self.getNodeGroupNames()
   
@@ -1270,67 +1296,18 @@ class oscar():
 #-------------------------------------------------------------------------------
       
     def saveModes( self , prefix : str = 'None' ) -> None:
-        """Export mode shapes to VTU format.
-        
-        Creates VTU files for visualization of mode shapes (e.g., from modal analysis).
-        
+        """Export mode shapes to VTU format (not implemented).
+
+        The storage of mode shapes in the HDF5 file is not specified yet, so
+        this method cannot be used. It is kept as a placeholder for the API.
+
         Args:
-            prefix (str, optional): Prefix for output filenames. If 'None' (default),
-                uses the prefix of the original HDF5 file.
-                
-        Returns:
-            None
-            
-        Note:
-            This method appears to be incomplete in the implementation.
-            
-        Examples:
-            >>> oscarFile = oscar('modal_analysis.h5')
-            >>> oscarFile.saveModes('modes')
-            >>> # Creates modes-1.vtu, modes-2.vtu, etc.
+            prefix (str, optional): Prefix for output filenames.
+
+        Raises:
+            NotImplementedError: Always.
         """
-    
-        if prefix == 'None':
-            prefix = self.prefix
-      
-        vtufiles = []
-    
-        if cycles == -1:
-            cycles = np.arange(1,self.cycleCount+1)
-      
-        for iMod in range(5):
 
-            writer = vtk.vtkXMLUnstructuredGridWriter()
-  
-            vtufile = prefix+'-'+str(iMod+1)+".vtu"
-      
-            writer.SetFileName(vtufile)
-      
-            vtufiles.append(vtufile)
-  
-            grid = vtk.vtkUnstructuredGrid()
-  
-            # -- Read metadata
-    
-            points = vtk.vtkPoints()
-   
-            coordinates = self.getCoords3()
-      
-            for crd in coordinates:
-                points.InsertNextPoint(crd)
-
-            grid.SetPoints(points)    
-    
-            #--Store elements-----------------------------
-     
-            for elemID in range(self.elemCount()):        
-                insertElement( grid , self.getElemNodes(elemID) , 3 , 0 )
-              
-            # -- Write nodedata
-   
-           
-        pvdfile = open(prefix+".pvd", 'w')
-
-        pvdfile.write("<VTKFile byte_order='LittleEndian' ")
-        pvdfile.write("type='Collection' version='0.1'>\n")
-        pvdfile.write("  <Collection>\n")                      
+        raise NotImplementedError("saveModes is not implemented: the layout "
+                                  "of mode shape data in the HDF5 file is not "
+                                  "specified yet.")

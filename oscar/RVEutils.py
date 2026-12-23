@@ -27,13 +27,12 @@ def getFileName( name : str , prefix : str = None ) -> str:
         "sim_mydata.h5"
     '''
   
-    if prefix != None:
-        if not name.startswith(prefix):
-            output = prefix + "_" + name
-        else:
-            output = name
-   
-    if output.endswith("h5"):
+    output = name
+
+    if prefix is not None and not name.startswith(prefix):
+        output = prefix + "_" + name
+
+    if not output.endswith(".h5"):
         output = output + ".h5"
   
     return output

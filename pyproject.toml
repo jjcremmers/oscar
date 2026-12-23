@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "oscar"
+dynamic = ["version"]
+description = "A collection of classes and functions to read Finite Element Hdf5 files."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Joris Remmers", email = "j.j.c.remmers@tue.nl" }]
+requires-python = ">=3.10"
+dependencies = [
+    "h5py >= 3.6",
+    "numpy",
+    "vtk >= 9.2",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+]
+
+[project.optional-dependencies]
+test = ["coverage"]
+
+[project.urls]
+Homepage = "https://github.com/jjcremmers/oscar"
+
+[project.scripts]
+h5tovtk = "oscar.cli:main"
+
+[tool.setuptools]
+packages = ["oscar"]
+
+[tool.setuptools.dynamic]
+version = { attr = "oscar.__version__" }

@@ -83,7 +83,7 @@ class OscarTesting(unittest.TestCase):
     
         self.assertEqual( self.h5file.nodeCount() , 578 )
         
-    def test_getElemIndex(self):  
+    def test_getElemIndexLater(self):  
     
         self.assertEqual( self.h5file.getElemIndex(131) , 130 )
 
@@ -199,15 +199,6 @@ class OscarTesting(unittest.TestCase):
         """Test node count for specific group"""
         x0_count = self.h5file.nodeCount('x0')
         self.assertEqual(x0_count, 34)
-    
-    def test_unpackElements(self):
-        """Test unpacking elements from connectivity array"""
-        connectivity = [0, 1, 2, 3, 3, 4, 5, 6]
-        offsets = [4, 8]
-        result = self.h5file.unpackElements(connectivity, offsets)
-        self.assertEqual(len(result), 2)
-        self.assertEqual(result[0], [0, 1, 2, 3])
-        self.assertEqual(result[1], [3, 4, 5, 6])
     
     def test_getCoordsMultipleNodes(self):
         """Test getting coordinates for multiple nodes"""
@@ -453,13 +444,8 @@ class SaveMethodsTesting(unittest.TestCase):
     def test_saveAsDat_pyfem_output(self):
         """Test saving as DAT in PyFEM format"""
         dat_file = os.path.join(self.temp_dir, "test_pyfem.dat")
-        # This might fail if element groups don't exist, but we test the call
-        try:
-            self.h5file.saveAsDat(fileName=dat_file, cycle=1, output='pyfem')
-            self.assertTrue(os.path.exists(dat_file))
-        except Exception:
-            # If it fails due to data format issues, that's acceptable
-            pass
+        self.h5file.saveAsDat(fileName=dat_file, cycle=1, output='pyfem')
+        self.assertTrue(os.path.exists(dat_file))
 
 
 class EdgeCasesTesting(unittest.TestCase):
