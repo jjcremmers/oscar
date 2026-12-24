@@ -13,6 +13,7 @@ import io
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -24,7 +25,7 @@ from vtk.util.numpy_support import vtk_to_numpy
 from oscar import cli
 from oscar.oscar import oscar
 from oscar.parallel import (ParallelOscar, convert, convertParallel, detectInput,
-                            findPartitionFiles)
+                            findPartitionFiles, _poolContext)
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -223,9 +224,45 @@ class MergeMatchesSerialTesting(ParallelTestCase):
                                       self.model.elemIDs[self.model.elemGroups["top"]])
 
 
+class MergePathsTesting(ParallelTestCase):
+
+    def test_bincount_path_gives_the_same_fields(self):
+        """Files that store a node ID twice are summed with bincount; on
+        files without duplicates that must give the same result."""
+        par = self.open_parallel()
+        self.assertTrue(par._uniqueLocalNodes)
+        fast = {label: par.getNodeData(label) for label in par.nodeDataSets()}
+        par._uniqueLocalNodes = False
+        par._weightCache = {}
+        par._nodeCache = {}
+        for label, values in fast.items():
+            np.testing.assert_allclose(par.getNodeData(label), values, rtol=1e-14)
+
+
 class PerCycleMeshTesting(MergeMatchesSerialTesting):
     """The same checks with the mesh stored in every cycle."""
     static = False
+
+    def test_unchanged_mesh_is_not_merged_again(self):
+        par = self.open_parallel()
+        merged = par.connectivity
+        par.setCycle(2)
+        self.assertIs(par.connectivity, merged)
+
+    def test_changed_mesh_is_merged_again(self):
+        # Move one node of partition 0 in cycle 2, in every file that has it.
+        nodeID = self.model.nodeIDs[0]
+        for k in range(3):
+            with h5py.File(f"{self.prefix}_p{k}.h5", "r+") as f:
+                ids = f["cycle2/nodes/nodeIDs"][:]
+                if nodeID in ids:
+                    f["cycle2/nodes/coordinates"][int(np.flatnonzero(ids == nodeID)[0]), 0] = -5.0
+        par = self.open_parallel()
+        self.assertEqual(par.getCoords(par.getNodeIndex(nodeID))[0], 0.0)
+        par.setCycle(2)
+        self.assertEqual(par.getCoords(par.getNodeIndex(nodeID))[0], -5.0)
+        par.setCycle(1)
+        self.assertEqual(par.getCoords(par.getNodeIndex(nodeID))[0], 0.0)
 
 
 class ModesTesting(ParallelTestCase):
@@ -281,6 +318,31 @@ class ModesTesting(ParallelTestCase):
                                           vtk_to_numpy(b.GetPointData().GetArray("S")))
         self.assertEqual(open(one + ".pvd").read().replace("one_", "two_"),
                          open(two + ".pvd").read())
+
+    def test_jobs_with_threads_use_spawn(self):
+        """With another thread running, the workers are spawned, not forked;
+        the output is the same."""
+        one = os.path.join(self.tmp.name, "one")
+        two = os.path.join(self.tmp.name, "two")
+        stop = threading.Event()
+        thread = threading.Thread(target=stop.wait)
+        thread.start()
+        try:
+            self.assertEqual(_poolContext().get_start_method(), "spawn")
+            with quiet():
+                self.assertEqual(convert(self.prefix, outPrefix=one), [1, 2])
+                self.assertEqual(convert(self.prefix, outPrefix=two, jobs=2), [1, 2])
+        finally:
+            stop.set()
+            thread.join()
+        b = read_vtu(f"{two}_t2.vtu")
+        a = read_vtu(f"{one}_t2.vtu")
+        np.testing.assert_array_equal(vtk_to_numpy(a.GetPointData().GetArray("S")),
+                                      vtk_to_numpy(b.GetPointData().GetArray("S")))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "fork is only used on Linux")
+    def test_fork_on_linux(self):
+        self.assertEqual(_poolContext().get_start_method(), "fork")
 
     def test_bad_cycle(self):
         with self.assertRaises(ValueError):

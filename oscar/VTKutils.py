@@ -204,25 +204,50 @@ def buildCells( connectivity , offsets , familyIDs , elemIndices , rank : int ,
 
     connectivity = np.asarray(connectivity, dtype=np.int64)
     allOffsets   = np.concatenate(([0], np.asarray(offsets, dtype=np.int64)))
-    familyIDs    = np.asarray(familyIDs)
+    familyIDs    = np.asarray(familyIDs).astype(np.int64, copy=False)
     elemIndices  = np.asarray(elemIndices, dtype=np.int64).reshape(-1)
+    nElem        = len(elemIndices)
+
+    empty = ( np.zeros(0, dtype=np.uint8) , np.zeros(1, dtype=np.int64) ,
+              np.zeros(0, dtype=np.int64) , np.zeros(nElem, dtype=np.int64) )
+
+    if nElem == 0:
+        return empty
 
     starts = allOffsets[elemIndices]
     nNods  = allOffsets[elemIndices + 1] - starts
-    fams   = familyIDs[elemIndices].astype(np.int64)
+    fams   = familyIDs[elemIndices]
 
-    # Collect the cells per (family, node count) combination.
+    # The kinds of element, (family, node count), found with a count over a
+    # small integer key instead of a sort.
 
-    chunkPos   = []   # position of the element in elemIndices
-    chunkSub   = []   # number of the cell within the element (0 or 1)
-    chunkType  = []
-    chunkSize  = []
-    chunkNodes = []
+    width  = int(nNods.max()) + 1
+    keys   = fams * width + nNods
+    combos = [ divmod(int(key), width) for key in np.flatnonzero(np.bincount(keys)) ]
 
-    if len(elemIndices) > 0:
-        combos = np.unique( np.stack((fams, nNods), axis=1) , axis=0 )
-    else:
-        combos = []
+    # Fast path: one kind of element, each stored as one cell.
+
+    if len(combos) == 1:
+        fam, nNod = combos[0]
+        layout = cellLayout( fam , rank , nNod , strict ) if fam < FAMILY_COUNT else []
+        if not layout:
+            return empty
+        if len(layout) == 1:
+            cellType, idx = layout[0]
+            idx = np.asarray(idx, dtype=np.int64)
+            if len(idx) == nNod and np.array_equal(idx, np.arange(nNod)) and \
+               np.array_equal(elemIndices, np.arange(len(allOffsets) - 1)):
+                nodes = connectivity
+            else:
+                nodes = connectivity[ starts[:,None] + idx[None,:] ].reshape(-1)
+            return ( np.full(nElem, cellType, dtype=np.uint8) ,
+                     len(idx) * np.arange(nElem + 1, dtype=np.int64) ,
+                     nodes , np.ones(nElem, dtype=np.int64) )
+
+    # General case: collect the cells per kind of element and per cell of the
+    # element (sub = 0, or 1 for the second cell of an interface element).
+
+    chunks = []   # (positions in elemIndices, sub, cell type, node indices)
 
     for fam, nNod in combos:
         if fam >= FAMILY_COUNT:
@@ -233,46 +258,41 @@ def buildCells( connectivity , offsets , familyIDs , elemIndices , rank : int ,
         if not layout:
             continue
 
-        pos = np.nonzero( (fams == fam) & (nNods == nNod) )[0]
+        pos = np.flatnonzero( keys == fam * width + nNod )
 
         for sub, (cellType, idx) in enumerate(layout):
-            idx   = np.asarray(idx, dtype=np.int64)
-            nodes = connectivity[ starts[pos][:,None] + idx[None,:] ]
+            chunks.append( ( pos , sub , cellType , np.asarray(idx, dtype=np.int64) ) )
 
-            chunkPos.append  ( pos )
-            chunkSub.append  ( np.full(len(pos), sub, dtype=np.int64) )
-            chunkType.append ( np.full(len(pos), cellType, dtype=np.uint8) )
-            chunkSize.append ( np.full(len(pos), len(idx), dtype=np.int64) )
-            chunkNodes.append( nodes.reshape(-1) )
+    if not chunks:
+        return empty
 
-    if not chunkPos:
-        return ( np.zeros(0, dtype=np.uint8) , np.zeros(1, dtype=np.int64) ,
-                 np.zeros(0, dtype=np.int64) , np.zeros(len(elemIndices), dtype=np.int64) )
+    # Place every cell directly: the cells of element i start at
+    # firstCell[i], in the order of their sub number, so no sort is needed.
 
-    pos   = np.concatenate(chunkPos)
-    sub   = np.concatenate(chunkSub)
-    types = np.concatenate(chunkType)
-    sizes = np.concatenate(chunkSize)
-    nodes = np.concatenate(chunkNodes)
+    cellsPerElem = np.zeros(nElem, dtype=np.int64)
+    for pos, _, _, _ in chunks:
+        cellsPerElem[pos] += 1
 
-    # Put the cells in element order. Each cell is a run of 'sizes' entries
-    # in 'nodes'; gather the runs in the new order.
+    firstCell = np.concatenate(([0], np.cumsum(cellsPerElem)[:-1]))
+    nCells    = int(cellsPerElem.sum())
+    types     = np.zeros(nCells, dtype=np.uint8)
+    sizes     = np.zeros(nCells, dtype=np.int64)
+    cellIDs   = []
 
-    oldStarts = np.concatenate(([0], np.cumsum(sizes)[:-1]))
-
-    order = np.lexsort((sub, pos))
-
-    sizes = sizes[order]
-    types = types[order]
+    for pos, sub, cellType, idx in chunks:
+        ids = firstCell[pos] + sub
+        types[ids] = cellType
+        sizes[ids] = len(idx)
+        cellIDs.append(ids)
 
     cellOffsets = np.concatenate(([0], np.cumsum(sizes)))
+    cellConn    = np.empty(cellOffsets[-1], dtype=np.int64)
 
-    gather = np.repeat( oldStarts[order] - cellOffsets[:-1] , sizes ) + \
-             np.arange( cellOffsets[-1] )
+    for ( pos , sub , cellType , idx ) , ids in zip(chunks, cellIDs):
+        dest = cellOffsets[ids][:,None] + np.arange(len(idx))[None,:]
+        cellConn[dest] = connectivity[ starts[pos][:,None] + idx[None,:] ]
 
-    cellsPerElem = np.bincount( pos , minlength=len(elemIndices) ).astype(np.int64)
-
-    return types , cellOffsets , nodes[gather] , cellsPerElem
+    return types , cellOffsets , cellConn , cellsPerElem
 
 #-------------------------------------------------------------------------------
 #  Grid helpers
@@ -420,8 +440,8 @@ def writeGrid( grid , fileName : str , ascii : bool = False ) -> None:
         grid: ``vtkUnstructuredGrid`` to write.
         fileName (str): Output file name, normally ending in ``.vtu``.
         ascii (bool, optional): If True, write human readable ASCII data.
-            If False (default), write zlib compressed binary data, which is
-            smaller and faster to read.
+            If False (default), write zlib compressed binary data (level 1),
+            which is smaller and faster to read.
 
     Raises:
         RuntimeError: If the file cannot be written.
@@ -437,6 +457,9 @@ def writeGrid( grid , fileName : str , ascii : bool = False ) -> None:
         writer.SetDataModeToAppended()
         writer.EncodeAppendedDataOff()
         writer.SetCompressorTypeToZLib()
+        # Level 1 writes about twice as fast as VTK's default level 5; on
+        # result files the output is 0.5 to 10 % larger.
+        writer.SetCompressionLevel( 1 )
 
     # Write() returns 1 even when the file cannot be created; the error code
     # tells whether it succeeded.

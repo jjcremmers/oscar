@@ -206,6 +206,32 @@ class BuildCellsTesting(unittest.TestCase):
                     self.assertEqual(grid.GetCellType(i), refGrid.GetCellType(i))
                     self.assertEqual(cell_nodes(grid, i), cell_nodes(refGrid, i))
 
+    def test_single_kind_matches_insertElement(self):
+        """One kind of element takes a shortcut; check it for each kind, for
+        all elements and for a shuffled subset."""
+        rng = np.random.default_rng(7)
+        for rank in (2, 3):
+            for fam, nNod in ELEMENTS[rank]:
+                nElem = 6
+                connectivity = rng.integers(0, 50, nElem * nNod)
+                offsets = nNod * np.arange(1, nElem + 1)
+                families = np.full(nElem, fam)
+                for elemIndices in (np.arange(nElem), rng.permutation(nElem)[:4]):
+                    with self.subTest(rank=rank, family=fam, nodes=nNod,
+                                      subset=len(elemIndices)):
+                        refGrid, refCounts = self.reference(connectivity, offsets,
+                                                            families, elemIndices, rank)
+                        types, cellOffsets, cellConn, counts = buildCells(
+                            connectivity, offsets, families, elemIndices, rank)
+                        grid = vtk.vtkUnstructuredGrid()
+                        grid.SetPoints(refGrid.GetPoints())
+                        setGridCells(grid, types, cellOffsets, cellConn)
+                        np.testing.assert_array_equal(counts, refCounts)
+                        self.assertEqual(grid.GetNumberOfCells(), refGrid.GetNumberOfCells())
+                        for i in range(grid.GetNumberOfCells()):
+                            self.assertEqual(grid.GetCellType(i), refGrid.GetCellType(i))
+                            self.assertEqual(cell_nodes(grid, i), cell_nodes(refGrid, i))
+
     def test_no_elements(self):
         types, cellOffsets, cellConn, counts = buildCells([0, 1, 2, 3], [4], [0], [], 2)
         self.assertEqual(len(types), 0)

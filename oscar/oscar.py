@@ -294,6 +294,49 @@ def printSummary( elemCount , nSkipped ) -> None:
         print(f"Skipped {nSkipped:d} elements without a VTK representation")
 
 #-------------------------------------------------------------------------------
+#  Text output helpers for saveAsDat
+#-------------------------------------------------------------------------------
+
+def _formatRows( fmt : str , rows ) -> str:
+    """Format the rows of a 2D array with one format string per row, in one
+    string operation."""
+    rows = np.asarray( rows )
+    if rows.size == 0:
+        return ""
+    return ( fmt * len( rows ) ) % tuple( rows.ravel().tolist() )
+
+
+def _formatElements( head : str , connectivity , offsets , elemIndices ) -> str:
+    """One line per element: ``head % number`` followed by its nodes.
+
+    Elements are numbered 0, 1, ... in the order of elemIndices. Runs of
+    elements with the same number of nodes are formatted together.
+    """
+    elemIndices = np.asarray( elemIndices , dtype=np.int64 )
+    if len( elemIndices ) == 0:
+        return ""
+    starts = offsets[elemIndices]
+    nNods  = offsets[elemIndices + 1] - starts
+    breaks = np.flatnonzero( np.diff( nNods ) ) + 1
+    bounds = np.concatenate( ( [0] , breaks , [len( elemIndices )] ) )
+    parts  = []
+    for a, b in zip( bounds[:-1] , bounds[1:] ):
+        n     = int( nNods[a] )
+        nodes = connectivity[ starts[a:b,None] + np.arange( n )[None,:] ]
+        rows  = np.hstack( ( np.arange( a , b )[:,None] , nodes ) )
+        parts.append( _formatRows( head + "  %d" * n + " ;\n" , rows ) )
+    return "".join( parts )
+
+
+def _formatGroup( members ) -> str:
+    """Group members as `` %d``, with a line break after every tenth."""
+    members = np.asarray( members , dtype=np.int64 ).ravel().tolist()
+    full    = len( members ) // 10 * 10
+    return ( ( " %d" * 10 + "\n" ) * ( full // 10 ) % tuple( members[:full] ) +
+             " %d" * ( len( members ) - full ) % tuple( members[full:] ) )
+
+
+#-------------------------------------------------------------------------------
 #
 #-------------------------------------------------------------------------------
 
@@ -617,16 +660,16 @@ class oscar():
 #  getElemGroup
 #-------------------------------------------------------------------------------
     
-    def getElemGroup( self , name : str = "all" ) -> list[int]:
-        """Get element IDs belonging to a specified element group.
+    def getElemGroup( self , name : str = "all" ):
+        """Get the elements that belong to an element group.
         
         Args:
             name (str, optional): Name of the element group. If "all" (default),
-                returns all element IDs in the dataset.
+                returns all elements.
                 
         Returns:
-            list[int]: List of element IDs in the group. Returns an empty list if
-                the requested group does not exist.
+            numpy.ndarray: 0-based indices of the elements in the group. An
+                empty list if the requested group does not exist.
             
         Examples:
             >>> oscarFile = oscar('simulation.h5')
@@ -641,7 +684,7 @@ class oscar():
         """
 
         if name == "all":
-            return list(range(self.elemCount("all")))
+            return np.arange( self.elemCount("all") )
 
         if 'elementGroups' in self.data.keys() and name in self.data['elementGroups'].keys():
             return self.data['elementGroups'][name][:]
@@ -682,7 +725,7 @@ class oscar():
 #
 #-------------------------------------------------------------------------------
       
-    def getElemIndex( self , elemID ) -> list[int]:
+    def getElemIndex( self , elemID ):
         """Get the internal index for a specified element ID.
         
         Converts an element ID to its internal storage index in the HDF5 file.
@@ -691,7 +734,11 @@ class oscar():
             elemID (int or list): Element ID or list of element IDs.
             
         Returns:
-            list[int]: Internal index or indices of the element(s).
+            int or numpy.ndarray: Index of the element, or an array of
+                indices for a list of IDs.
+
+        Raises:
+            ValueError: If an ID is not in the file.
             
         Examples:
             >>> oscarFile = oscar('simulation.h5')
@@ -704,7 +751,7 @@ class oscar():
         else:
             grp = self.data['elements']
             
-        return list(grp['elementIDs']).index(elemID)      
+        return self._lookup( grp['elementIDs'] , elemID , "element" )
 
 #-------------------------------------------------------------------------------
 #
@@ -763,7 +810,7 @@ class oscar():
 #
 #-------------------------------------------------------------------------------
       
-    def getNodeIndex( self , nodeID : int) -> int:
+    def getNodeIndex( self , nodeID ):
         """Get the internal index for a specified node ID.
         
         Converts a node ID to its internal storage index in the HDF5 file.
@@ -772,7 +819,11 @@ class oscar():
             nodeID (int or list): The node ID. Can be an integer or a list.
             
         Returns:
-            int: Internal index of the node.
+            int or numpy.ndarray: Index of the node, or an array of indices
+                for a list of IDs.
+
+        Raises:
+            ValueError: If an ID is not in the file.
             
         Examples:
             >>> oscarFile = oscar('simulation.h5')
@@ -785,7 +836,34 @@ class oscar():
         else:
             grp = self.data['nodes'] 
                                    
-        return list(grp['nodeIDs']).index(nodeID)
+        return self._lookup( grp['nodeIDs'] , nodeID , "node" )
+
+    def _lookup( self , dataset , ids , kind : str ):
+        """Positions of one or more IDs in an ID dataset.
+
+        A sorted copy of the dataset is kept per kind ('node' or 'element')
+        until a dataset of another cycle is searched, so that repeated
+        lookups do not read the dataset again.
+
+        Raises:
+            ValueError: If an ID is not in the dataset.
+        """
+        if not hasattr( self , "_lookupCache" ):
+            self._lookupCache = {}
+        name, sortedIDs, order = self._lookupCache.get( kind , ( None , None , None ) )
+        if name != dataset.name:
+            values = dataset[:]
+            order  = np.argsort( values , kind="stable" )
+            sortedIDs = values[order]
+            self._lookupCache[kind] = ( dataset.name , sortedIDs , order )
+        query = np.asarray( ids )
+        pos   = np.minimum( np.searchsorted( sortedIDs , query ) , max( len( sortedIDs ) - 1 , 0 ) )
+        found = len( sortedIDs ) > 0 and np.all( sortedIDs[pos] == query )
+        if not found:
+            missing = np.ravel( query )[ ~np.isin( np.ravel( query ) , sortedIDs ) ]
+            raise ValueError(f"{kind} ID {missing[0]} not found.")
+        result = order[pos]
+        return int( result ) if query.ndim == 0 else result
 
 #-------------------------------------------------------------------------------
 #
@@ -1285,78 +1363,41 @@ class oscar():
     
         self.setCycle( cycle )
 
-        datFile = open(fileName, 'w')
-       
-        coordinates = self.getCoords()
-    
-        datFile.write("<Nodes>\n")
-        
+        # Keep the stored precision, so that the sum is the same as before.
+        coordinates = np.asarray( self.getCoords() )
         if deformed:
-            coordinates = coordinates + self.getNodeData( "displacements" )
-               
-        for nodeID,crd in enumerate(coordinates):
-            datFile.write("  %d" %nodeID )
-            for x in crd:
-                datFile.write("  %e" %x )
-            datFile.write(" ;\n")
-      
-        datFile.write("</Nodes>\n\n")      
-           
-        datFile.write("<Elements>\n\n")
-    
-        if output == 'dawn':
-            for elemID in range(self.elemCount()):
-                datFile.write("  %d" %elemID )
+            coordinates = coordinates + np.asarray( self.getNodeData( "displacements" ) )
 
-                for iNod in self.getElemNodes(elemID):
-                    datFile.write("  %d" %iNod )
+        connectivity = np.asarray( self.connectivity , dtype=np.int64 )
+        offsets      = np.concatenate( ( [0] , np.asarray( self.offsets , dtype=np.int64 ) ) )
 
-                datFile.write(" ;\n")
+        with open( fileName , 'w' ) as datFile:
 
-        elif output == 'pyfem':
-            k = 0
+            datFile.write("<Nodes>\n")
+            nodeIDs = np.arange( len( coordinates ) )[:,None]
+            datFile.write( _formatRows( "  %d" + "  %e" * coordinates.shape[1] + " ;\n" ,
+                                        np.hstack( ( nodeIDs , coordinates ) ) ) )
+            datFile.write("</Nodes>\n\n")
 
-            for grp in ['all']:
-                for elemID in self.getElemGroup( grp ):
-                    datFile.write("  %d %s" %(k,grp) )
+            datFile.write("<Elements>\n\n")
+            if output == 'dawn':
+                datFile.write( _formatElements( "  %d" , connectivity , offsets ,
+                                                np.arange( len( offsets ) - 1 ) ) )
+            elif output == 'pyfem':
+                datFile.write( _formatElements( "  %d all" , connectivity , offsets ,
+                                                np.asarray( self.getElemGroup( 'all' ) ) ) )
+            datFile.write("</Elements>\n")
 
-                    for iNod in self.getElemNodes(elemID):
-                        datFile.write("  %d" %iNod )
+            for grp in self.getNodeGroupNames():
+                datFile.write("<NodeGroup name = '%s'>\n  {" %grp)
+                datFile.write( _formatGroup( self.getNodeGroup( grp ) ) )
+                datFile.write(" }\n</NodeGroup>\n\n")
 
-                    datFile.write(" ;\n")
-
-                    k = k+1
-
-        datFile.write("</Elements>\n")
-        
-        nodeGroups = self.getNodeGroupNames()
-  
-        for grp in nodeGroups:
-            datFile.write("<NodeGroup name = '%s'>\n  {" %grp) 
-            nodeIDs = self.getNodeGroup( grp )
-      
-            for k,nodeID in enumerate(nodeIDs):
-                datFile.write(" %d" %nodeID) 
-                if (k+1)%10 == 0:
-                    datFile.write("\n")
-                 
-            datFile.write(" }\n</NodeGroup>\n\n") 
-    
-        if output == 'dawn':    
-            elemGroups = self.getElemGroupNames()
-  
-            for grp in elemGroups:
-                datFile.write("<ElementGroup name = '%s'>\n  {" %grp) 
-                elemIDs = self.getElemGroup( grp )
-      
-                for k,elemID in enumerate(elemIDs):
-                    datFile.write(" %d" %elemID) 
-                    if (k+1)%10 == 0:
-                        datFile.write("\n")
-        
-                datFile.write(" }\n</ElementGroup>\n\n")       
-        
-        datFile.close()
+            if output == 'dawn':
+                for grp in self.getElemGroupNames():
+                    datFile.write("<ElementGroup name = '%s'>\n  {" %grp)
+                    datFile.write( _formatGroup( self.getElemGroup( grp ) ) )
+                    datFile.write(" }\n</ElementGroup>\n\n")
   
 #-------------------------------------------------------------------------------
 #

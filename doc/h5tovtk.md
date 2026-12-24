@@ -44,8 +44,8 @@ For a result file `results.h5`:
 | `results_t<cycle>.vtu` | Mesh and results of one cycle. |
 | `results.pvd` | The time series of all VTU files, for ParaView. |
 
-The VTU files are zlib-compressed binary, which is several times smaller and
-faster to load than ASCII. Use `--ascii` when you want to read the files in a
+The VTU files are zlib-compressed binary (level 1), which is several times
+smaller and faster to load than ASCII. Use `--ascii` when you want to read the files in a
 text editor.
 
 ### Parallel simulations
@@ -74,9 +74,12 @@ h5tovtk results -j 4                  # 4 processes
 
 ## Performance
 
-Each cycle is converted independently, so `-j` speeds up the conversion of
-many cycles. Each process takes a few seconds to start, so for a handful of
-cycles one process is usually faster. Each process holds one cycle in memory.
+Each cycle is converted independently, so `-j` converts several cycles at the
+same time. On Linux the extra processes start at once and `-j 4` converts
+about 2.5 to 3.5 times faster than one process; beyond 4 processes reading and
+writing the files limits the gain. On macOS and Windows each process needs
+about a second to start, so `-j` pays off only for many cycles. Each process
+holds one cycle in memory.
 
 For large meshes, convert a range of cycles at a time with `-c`, and use
 `--mode pvtu` so that ParaView can read the pieces in parallel.

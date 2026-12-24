@@ -104,3 +104,6 @@ sphinx-build -W --keep-going doc build/docs/html
 
 Open `build/docs/html/index.html` to read the result. Pushes to `main`
 publish the documentation on GitHub Pages.
+
+`benchmarks/benchmark.py` times the main operations on a large synthetic
+model; see `benchmarks/README.md` for how to compare two versions.

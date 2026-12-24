@@ -26,9 +26,12 @@ and :func:`convert` write VTU output in one of three modes:
 import multiprocessing
 import os
 import re
+import sys
+import threading
 import warnings
 from concurrent.futures import ProcessPoolExecutor
 
+import h5py
 import numpy as np
 
 from .oscar import oscar, writePVD, PVDfileName, familySummary, printSummary, _selectsAll
@@ -216,7 +219,7 @@ class ParallelOscar( oscar ):
         self.cycle = int( iCyc )
         self.data  = self.parts[0].data
 
-        if not ( self._staticMesh and self._meshBuilt ):
+        if not self._meshBuilt or ( not self._staticMesh and not self._sameMesh() ):
             self._mergeMesh()
 
         self._nodeCache = {}
@@ -228,6 +231,24 @@ class ParallelOscar( oscar ):
 #-------------------------------------------------------------------------------
 #
 #-------------------------------------------------------------------------------
+
+    def _meshArrays( self ) -> list:
+        """The mesh arrays of the active cycle in every partition."""
+        return [ ( np.asarray( part.getNodeIDs() ) , np.asarray( part.getCoords() ) ,
+                   np.asarray( part.connectivity ) , np.asarray( part.offsets ) ,
+                   np.asarray( part.getElemIDs() ) , np.asarray( part.familyIDs ) )
+                 for part in self.parts ]
+
+    def _sameMesh( self ) -> bool:
+        """True if the partitions store the same mesh as when it was last
+        merged. Meshes that are stored per cycle are often the same in every
+        cycle; comparing them is much cheaper than merging them again."""
+        current = self._meshArrays()
+        same = all( np.array_equal( a , b )
+                    for old, new in zip( self._mergedArrays , current )
+                    for a, b in zip( old , new ) )
+        self._mergedArrays = current
+        return same
 
     def _mergeMesh( self ) -> None:
         """Merge the nodes and elements of the active cycle."""
@@ -243,6 +264,14 @@ class ParallelOscar( oscar ):
         self.nodeIDs      = uniq
         self.localToGlobal = np.split( inv , np.cumsum( sizes )[:-1] )
         self.nRanks       = np.bincount( inv , minlength=len(uniq) )
+        # True if no file stores a node ID twice, so that each local node is
+        # another merged node; checked by marking, which needs no sort.
+        mark = np.zeros( len(uniq) , dtype=bool )
+        self._uniqueLocalNodes = True
+        for g in self.localToGlobal:
+            mark[:] = False
+            mark[g] = True
+            self._uniqueLocalNodes &= int( np.count_nonzero( mark ) ) == len( g )
 
         nNodes = len( uniq )
         coords = None
@@ -335,7 +364,10 @@ class ParallelOscar( oscar ):
             self.kept.append   ( kept )
             self.weights.append( np.bincount( conn[ kept[owner] ] , minlength=sizes[k] ).astype(float) )
 
-        self._meshBuilt = True
+        self._meshBuilt   = True
+        self._weightCache = {}
+        if not self._staticMesh:
+            self._mergedArrays = self._meshArrays()
 
 #-------------------------------------------------------------------------------
 #  Node data
@@ -371,40 +403,55 @@ class ParallelOscar( oscar ):
     def _mergeNodeField( self , label : str ):
 
         nNodes = len( self.nodeIDs )
-        values = []
+        ranks  = tuple( k for k, part in enumerate( self.parts )
+                        if label in part.nodeDataSets() )
 
-        for part, g, w in zip( self.parts , self.localToGlobal , self.weights ):
-            if label in part.nodeDataSets():
-                values.append( ( np.asarray( part.getNodeData( label ) , dtype=np.float64 ) , g , w ) )
-
-        if not values:
+        if not ranks:
             raise KeyError(f"Node field '{label}' not found in any partition.")
 
-        shape = ( nNodes , ) + values[0][0].shape[1:]
+        data  = [ np.asarray( self.parts[k].getNodeData( label ) , dtype=np.float64 ) for k in ranks ]
+        shape = ( nNodes , ) + data[0].shape[1:]
+        width = int( np.prod( shape[1:] ) )
+        data  = [ d.reshape( len( d ) , width ) for d in data ]
 
-        total = np.zeros( shape )
-        wsum  = np.zeros( nNodes )
-        plain = np.zeros( shape )
-        count = np.zeros( nNodes )
+        wsum, count, isolated = self._fieldWeights( ranks )
 
-        for data, g, w in values:
-            wd = data * ( w if data.ndim == 1 else w[:,None] )
-            np.add.at( total , g , wd )
-            np.add.at( wsum  , g , w  )
-            np.add.at( plain , g , data )
-            np.add.at( count , g , 1.0 )
+        total = self._sumOnNodes( ranks , [ d * self.weights[k][:,None]
+                                            for k, d in zip( ranks , data ) ] , width )
+        with np.errstate( invalid="ignore" , divide="ignore" ):
+            result = total / wsum[:,None]
 
-        # Nodes that are not part of any element fall back to a plain mean.
+        # Nodes that are not part of any element fall back to a plain mean;
+        # nodes without a value stay NaN.
+        if isolated.any():
+            plain = self._sumOnNodes( ranks , data , width )
+            result[isolated] = plain[isolated] / count[isolated,None]
 
-        weighted = wsum > 0
-        result   = np.full( shape , np.nan )
-        expand   = ( lambda a : a ) if len(shape) == 1 else ( lambda a : a[:,None] )
+        return result.reshape( shape )
 
-        result[weighted]  = total[weighted] / expand( wsum[weighted] )
-        present           = ~weighted & ( count > 0 )
-        result[present]   = plain[present] / expand( count[present] )
+    def _sumOnNodes( self , ranks , values , width ):
+        """Sum per merged node of local values of the partitions in ranks."""
+        nNodes = len( self.nodeIDs )
+        total  = np.zeros( ( nNodes , width ) )
+        for k, v in zip( ranks , values ):
+            g = self.localToGlobal[k]
+            if self._uniqueLocalNodes:
+                total[g] += v              # each local node is another merged node
+            else:
+                for c in range( width ):   # a file that stores a node ID twice
+                    total[:,c] += np.bincount( g , weights=v[:,c] , minlength=nNodes )
+        return total
 
-        return result
+    def _fieldWeights( self , ranks ):
+        """Sum of the weights, number of values and isolated nodes (in no
+        element, but with a value) per merged node, for a field stored in
+        the partitions in ranks. Cached until the mesh is merged again."""
+        if ranks not in self._weightCache:
+            ones  = [ np.ones( ( len( self.weights[k] ) , 1 ) ) for k in ranks ]
+            wsum  = self._sumOnNodes( ranks , [ self.weights[k][:,None] for k in ranks ] , 1 )[:,0]
+            count = self._sumOnNodes( ranks , ones , 1 )[:,0]
+            self._weightCache[ranks] = ( wsum , count , ( wsum == 0 ) & ( count > 0 ) )
+        return self._weightCache[ranks]
 
 #-------------------------------------------------------------------------------
 #  Element data
@@ -599,6 +646,19 @@ def _resolveCycles( cycles , cycleCount : int ) -> list:
 #  Conversion
 #-------------------------------------------------------------------------------
 
+def _poolContext():
+    """Start method for the worker processes of convert.
+
+    'fork' on Linux when the process runs a single thread: the workers
+    inherit the imported modules and start at once, instead of spending about
+    a second importing VTK. Otherwise 'spawn', which is safe on every
+    platform and with threads (fork is unsafe on macOS and with threads).
+    """
+    if sys.platform.startswith( "linux" ) and threading.active_count() == 1:
+        return multiprocessing.get_context( "fork" )
+    return multiprocessing.get_context( "spawn" )
+
+
 def _convertChunk( source : str , nProc : int , mode : str , cycles : list ,
                    outPrefix : str , elemGroup : str , ascii : bool ) -> list:
     """Convert some cycles without writing the PVD file.
@@ -692,16 +752,21 @@ def convert( fileName : str , cycles = -1 , mode : str = "merge" ,
 
     source, nProc = detectInput( fileName )
 
-    if nProc == 0:
-        if not os.path.exists( source ):
-            raise FileNotFoundError(f"File '{source}' not found.")
-        with oscar( source ) as model:
-            cycleCount = int( model.cycleCount )
-            name       = model.prefix
-    else:
-        with ParallelOscar( source ) as model:
-            cycleCount = model.cycleCount
-            name       = model.prefix
+    if nProc == 0 and not os.path.exists( source ):
+        raise FileNotFoundError(f"File '{source}' not found.")
+
+    # Only the number of cycles is needed here: read it from the files
+    # instead of opening (and merging) the model.
+    files  = [ source ] if nProc == 0 else findPartitionFiles( source )
+    counts = set()
+    for fn in files:
+        with h5py.File( fn , 'r' ) as f:
+            counts.add( int( f.attrs['cycleCount'] ) )
+    if len( counts ) != 1:
+        raise ValueError(f"Partitions of '{source}' have different numbers "
+                         f"of cycles: {sorted(counts)}.")
+    cycleCount = counts.pop()
+    name       = os.path.basename( source[:-3] if nProc == 0 else source )
 
     if outPrefix is None:
         outPrefix = name
@@ -716,9 +781,8 @@ def convert( fileName : str , cycles = -1 , mode : str = "merge" ,
         written = _convertChunk( *args , cycles , *rest )
     else:
         chunks  = [ cycles[i::jobs] for i in range(jobs) ]
-        context = multiprocessing.get_context( "spawn" )
 
-        with ProcessPoolExecutor( max_workers=jobs , mp_context=context ) as pool:
+        with ProcessPoolExecutor( max_workers=jobs , mp_context=_poolContext() ) as pool:
             results = list( pool.map( _convertChunk , *zip( *[ args + ( chunk , ) + rest
                                                                 for chunk in chunks ] ) ) )
         written = sorted( c for result in results for c in result )

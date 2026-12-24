@@ -8,6 +8,24 @@ versions used semantic versioning.
 
 ### Changed
 
+- Faster conversion: 2.3 to 3.8 times faster on a mesh of 216,000
+  hexahedra; see `benchmarks/README.md`.
+  - VTU files are compressed with zlib level 1 instead of 5, which halves
+    the write time; files are 0.5 to 10 % larger.
+  - Building VTK cells no longer sorts the elements, and a mesh of one
+    element kind takes a shortcut.
+  - `saveAsDat` writes blocks of rows at once; the output is unchanged.
+  - Node fields of parallel simulations are merged without `np.add.at`, and
+    a mesh stored per cycle is merged again only when it changes.
+  - On Linux, `-j` starts its worker processes with fork, so they do not
+    import VTK again.
+- `getNodeIndex` and `getElemIndex` keep a sorted copy of the IDs: a lookup
+  took about 0.6 s on a mesh of 227,000 nodes and now takes microseconds.
+  They also accept a list of IDs and return an array.
+- `getElemGroup('all')` returns a NumPy array instead of a list.
+- `benchmarks/benchmark.py` times the main operations on a large synthetic
+  model and compares two versions.
+
 - The documentation is written in Markdown and built with Sphinx and MyST; the
   API reference is generated with Doxygen from the docstrings. It is
   published on GitHub Pages with the official Pages actions on every push to
