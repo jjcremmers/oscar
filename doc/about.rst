@@ -1,154 +1,150 @@
 Data Structure
 ==============
 
-Oscar HDF5 File Format (NDF/RNDF)
-----------------------------------
+Oscar HDF5 File Format
+----------------------
 
-The oscar package reads HDF5 files in the NDF (Numeric Data Format) or RNDF format.
-This section describes the hierarchical data structure within these files.
+Oscar reads the HDF5 result files of a finite element simulation. A file holds
+a mesh and the results of one or more time steps, called cycles. This section
+specifies the layout as Oscar reads it; names are case sensitive.
 
 File Structure Overview
 ~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: text
 
-    simulation.h5 (HDF5 File)
+    simulation.h5
     │
-    ├── Attributes (File-level metadata)
-    │   ├── fileFormat: "RNDF"
-    │   ├── version: 1.0+
-    │   └── cycleCount: N
+    ├── attributes: cycleCount, version
     │
-    ├── nodes (Optional, static mesh)
-    │   ├── coordinates: [n_nodes × n_dim] array
-    │   └── nodeIDs: [n_nodes] array
+    ├── nodes                      (optional: mesh that is the same in all cycles)
+    │   ├── coordinates            float  [nNodes, rank]
+    │   └── nodeIDs                int    [nNodes]
+    ├── elements                   (optional, together with nodes)
+    │   ├── connectivity           int    [sum of nodes per element]
+    │   ├── offsets                int    [nElements]
+    │   ├── elementIDs             int    [nElements]
+    │   └── familyIDs              int    [nElements]   (optional)
+    ├── nodeGroups/<name>          int    [n]           (optional)
+    ├── elementGroups/<name>       int    [n]           (optional)
     │
-    ├── elements (Optional, static mesh)
-    │   ├── connectivity: [n_connections] flat array
-    │   ├── offsets: [n_elements] offset indices
-    │   └── elementIDs: [n_elements] array
-    │
-    ├── nodeGroups (Optional)
-    │   ├── <group_name_1>: [node_ids] array
-    │   ├── <group_name_2>: [node_ids] array
-    │   └── ...
-    │
-    ├── elementGroups (Optional)
-    │   ├── <group_name_1>: [element_ids] array
-    │   ├── <group_name_2>: [element_ids] array
-    │   └── ...
-    │
-    ├── cycle1 (First time step)
-    │   ├── nodes (Optional, dynamic mesh)
-    │   │   ├── coordinates: [n_nodes × n_dim] array
-    │   │   └── nodeIDs: [n_nodes] array
-    │   │
-    │   ├── elements (Optional, dynamic mesh)
-    │   │   ├── connectivity: [n_connections] flat array
-    │   │   ├── offsets: [n_elements] offset indices
-    │   │   └── elementIDs: [n_elements] array
-    │   │
-    │   ├── nodeGroups (Optional)
-    │   │   └── <group_name>: [node_ids] array
-    │   │
-    │   ├── elementGroups (Optional)
-    │   │   └── <group_name>: [element_ids] array
-    │   │
-    │   ├── NodeData
-    │   │   ├── <field_name_1>: [n_nodes × n_components] array
-    │   │   ├── <field_name_2>: [n_nodes × n_components] array
-    │   │   └── ... (e.g., displacement, velocity, temperature)
-    │   │
-    │   ├── ElemData
-    │   │   ├── <field_name_1>: [n_elements × n_components] array
-    │   │   ├── <field_name_2>: [n_elements × n_components] array
-    │   │   └── ... (e.g., stress, strain, damage)
-    │   │
-    │   └── MacroFields (Optional, for RVE homogenization)
-    │       ├── <field_name_1>: scalar or array
-    │       └── ... (e.g., thermalCond, stresses, density)
-    │
-    ├── cycle2 (Second time step)
-    │   └── ... (same structure as cycle1)
-    │
-    ├── cycle3
-    │   └── ...
-    │
-    └── cycleN
-        └── ...
+    ├── cycle1
+    │   ├── attribute: cycle
+    │   ├── nodes, elements        (when the mesh is stored per cycle; same layout)
+    │   ├── nodeGroups/<name>      (optional)
+    │   ├── elementGroups/<name>   (optional)
+    │   ├── nodeData/<name>        float  [nNodes] or [nNodes, nComponents]
+    │   ├── elementData/<name>     float  [nElements] or [nElements, nComponents]   (optional)
+    │   └── macrofield/<name>      float  scalar or array                           (optional)
+    ├── cycle2
+    └── ...
 
-Detailed Data Structure
-~~~~~~~~~~~~~~~~~~~~~~~~
+File Attributes
+~~~~~~~~~~~~~~~
 
-Root Level Attributes
-^^^^^^^^^^^^^^^^^^^^^
+.. list-table::
+   :header-rows: 1
+   :widths: 18 12 12 58
 
-The HDF5 file contains global attributes that describe the file format and contents:
+   * - Attribute
+     - Type
+     - Required
+     - Meaning
+   * - ``cycleCount``
+     - int
+     - yes
+     - Number of cycles. The cycles are the groups ``cycle1`` to ``cycle<cycleCount>``.
+   * - ``version``
+     - float
+     - no
+     - Format version. Files with a version below 1.0 are rejected.
+   * - ``fileFormat``
+     - string
+     - no
+     - Format name, ``RNDF``. Only checked by ``versionCheck``; the sample files do not have it.
 
-* **fileFormat** (string): Must be "RNDF" for oscar compatibility
-* **version** (float): File format version, must be ≥ 1.0
-* **cycleCount** (int): Total number of time steps (cycles) in the file
+Each ``cycle<n>`` group has an attribute ``cycle`` with its number.
 
-Mesh Data Structure
-^^^^^^^^^^^^^^^^^^^
+Mesh
+~~~~
 
-Mesh data can be stored at two levels:
+The mesh is stored at file level when it is the same in all cycles, and in each
+cycle group otherwise. When both exist, the file level mesh is used.
 
-1. **Static Mesh** (root level): Used when the mesh doesn't change between cycles
-2. **Dynamic Mesh** (cycle level): Used when the mesh changes with each time step
+**nodes**
 
-**Nodes Group:**
+* ``coordinates``: node coordinates, shape ``[nNodes, rank]`` with rank 2 or 3.
+* ``nodeIDs``: node IDs as used by the solver. They need not start at 0 or 1 or
+  be contiguous.
 
-* **coordinates**: NumPy array of shape ``[n_nodes, n_dim]`` where ``n_dim`` is 2 or 3
-* **nodeIDs**: Array of unique node identifiers
+**elements**
 
-**Elements Group:**
-
-* **connectivity**: Flat array containing all node IDs for all elements
-* **offsets**: Array marking where each element's connectivity ends in the flat array
-* **elementIDs**: Array of unique element identifiers
-
-**Example:**
+* ``connectivity``: the nodes of all elements one after the other, as 0-based
+  indices into ``coordinates`` (not node IDs).
+* ``offsets``: the end of each element in ``connectivity`` (exclusive), as in
+  VTK. Element ``e`` uses ``connectivity[offsets[e-1]:offsets[e]]``, with 0 as
+  the start of element 0.
+* ``elementIDs``: element IDs as used by the solver.
+* ``familyIDs`` (optional): element family, 0 when absent.
 
 .. code-block:: python
 
-    # Element connectivity stored as:
-    connectivity = [0, 1, 2, 3,  # Element 0 (quad)
-                    3, 4, 5, 6]  # Element 1 (quad)
-    offsets = [4, 8]             # Element 0 ends at index 4, Element 1 at 8
+    connectivity = [0, 1, 4, 3,   # element 0: quad
+                    1, 2, 5, 4]   # element 1: quad
+    offsets      = [4, 8]
 
-Node and Element Groups
-^^^^^^^^^^^^^^^^^^^^^^^^
+**Element families**
 
-Groups provide a way to organize and select subsets of nodes or elements:
+The family and the number of nodes decide how an element is written to VTK.
+Higher order elements are written with their corner nodes.
 
-* **nodeGroups**: Named collections of node IDs (e.g., "fixed", "loaded", "boundary")
-* **elementGroups**: Named collections of element IDs (e.g., "domain", "interface")
+.. list-table::
+   :header-rows: 1
+   :widths: 10 14 26 50
 
-Field Data Structure
-^^^^^^^^^^^^^^^^^^^^
+   * - ID
+     - Family
+     - Nodes per element
+     - VTK cells
+   * - 0
+     - continuum
+     - 2D: 3, 4, 6, 8, 9; 3D: 4, 5, 6, 8, 16
+     - triangle, quad, tetra, pyramid, wedge or hexahedron. Other node counts are skipped.
+   * - 1
+     - interface
+     - 2D: 4; 3D: 6, 8
+     - two lines, triangles or quads, one per face
+   * - 2
+     - surface
+     - 2D: 2; 3D: 3, 4
+     - line, triangle or quad
+   * - 3
+     - beam
+     - 2, 3
+     - line between the end nodes
+   * - 4
+     - shell
+     - 3, 4
+     - triangle or quad
 
-**NodeData Group:**
+Elements with a family ID of 5 or higher are not written.
 
-Contains field data defined at nodes (e.g., displacements, temperatures):
+Groups
+~~~~~~
 
-* Each field is stored as an array of shape ``[n_nodes, n_components]``
-* Common fields: "displacement", "velocity", "temperature", "pressure"
+``nodeGroups`` and ``elementGroups`` hold named sets of 0-based indices into
+the nodes and elements of the file (not IDs). They are stored at file level or
+per cycle; a cycle level group takes precedence.
 
-**ElemData Group:**
+Field Data
+~~~~~~~~~~
 
-Contains field data defined at element integration points:
-
-* Each field is stored as an array of shape ``[n_elements, n_components]``
-* Common fields: "stress", "strain", "damage", "plastic_strain"
-
-**MacroFields Group (RVE Analysis):**
-
-For Representative Volume Element homogenization:
-
-* Stores effective/homogenized properties
-* Examples: "thermalCond", "stresses", "density", "specificCapac"
-* Can be scalar values or arrays
+* ``nodeData``: one value or row per node, for example ``displacements``
+  ``[nNodes, rank]`` and stress components ``S11``, ``S22``, ... ``[nNodes]``.
+  2D displacements are written to VTK as 3D vectors with a zero z component.
+* ``elementData``: one value or row per element.
+* ``macrofield``: homogenised quantities of RVE simulations, such as
+  ``thermalCond``, ``stresses`` or ``density``; read with ``getMacroFieldData``.
 
 .. _parallel-files:
 
@@ -208,8 +204,7 @@ The oscar class provides a unified interface to access this hierarchical structu
     │   └── cycle: Current active cycle
     │
     ├── Mesh Access
-    │   ├── coordinates: Node positions
-    │   ├── elemNodes: Element connectivity
+    │   ├── coordinates, connectivity, offsets, familyIDs
     │   ├── getCoords(nodeID)
     │   └── getElemNodes(elemID)
     │
@@ -227,9 +222,12 @@ The oscar class provides a unified interface to access this hierarchical structu
     │   └── getMacroFieldData(label)
     │
     └── Export
+        ├── buildGrid()
         ├── saveAsVTU()
-        ├── saveAsDat()
-        └── saveModes()
+        └── saveAsDat()
+
+``ParallelOscar`` offers the same interface for the partition files of a
+parallel simulation.
 
 Workflow Diagram
 ~~~~~~~~~~~~~~~~
@@ -307,13 +305,7 @@ Type Definitions
 The oscar package uses the following data types:
 
 * **Coordinates**: ``numpy.ndarray`` of shape ``(n, 2)`` or ``(n, 3)``
-* **Connectivity**: ``list[list[int]]`` or flat array with offsets
+* **Connectivity**: flat ``numpy.ndarray`` of 0-based node indices with an offsets array
 * **Field Data**: ``numpy.ndarray`` of shape ``(n_entities, n_components)``
 * **Node/Element IDs**: ``numpy.ndarray`` or ``list[int]``
-* **Groups**: ``list[int]`` containing entity IDs
-
-API Reference
-=============
-
-.. toctree::
-   :maxdepth: 4
+* **Groups**: ``numpy.ndarray`` of 0-based node or element indices

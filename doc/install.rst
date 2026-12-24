@@ -6,64 +6,60 @@ Oscar is a Python package for reading and converting Finite Element HDF5 files i
 Requirements
 ------------
 
-* Python >= 3.10
+* Python 3.10 or newer (tested with 3.10 to 3.13)
 * h5py >= 3.6
-* vtk >= 9.2
 * numpy
+* vtk >= 9.2
 
-Installation from PyPI
-----------------------
+pip installs the dependencies automatically.
 
-The easiest way to install oscar is using pip::
+Installation from GitHub
+------------------------
 
-    pip install oscar
+Install the latest version directly from GitHub::
 
-This will install the package and all required dependencies, making the ``h5tovtk`` 
-command-line tool available system-wide.
+    pip install git+https://github.com/jjcremmers/oscar.git
+
+This installs the package and its dependencies, and makes the ``h5tovtk``
+command-line tool available.
+
+.. note::
+
+   Oscar is not on PyPI. The PyPI package named ``oscar`` is a different
+   project, so ``pip install oscar`` does not install this package.
 
 Installation from Source
 ------------------------
 
-To install from source or for development purposes:
-
-1. Clone the repository::
+For development, clone the repository and install it in editable mode::
 
     git clone https://github.com/jjcremmers/oscar.git
     cd oscar
+    pip install -e ".[test]"
 
-2. Install in development mode::
+Changes to the source code then take effect without reinstalling. The
+``[test]`` extra installs ``coverage`` for the test suite.
 
-    pip install -e .
+Run the tests from the repository root::
 
-This installs the package in editable mode, allowing you to make changes to the 
-source code without reinstalling.
+    python -m unittest discover -s test -p "test*.py"
+
+Build the documentation::
+
+    pip install sphinx sphinx_rtd_theme
+    sphinx-build -W doc _build
 
 Verifying Installation
 ----------------------
 
-After installation, verify that the package is correctly installed:
-
-**Check the package version:**
+Check the installed version and the command-line tool:
 
 .. code-block:: bash
 
-    pip list | grep oscar
-
-**Test the CLI tool:**
-
-.. code-block:: bash
-
+    python -c "import oscar; print(oscar.__version__)"
     h5tovtk --help
 
-You should see the help message for the h5tovtk command.
-Input files can be provided either as ``simulation`` or ``simulation.h5``.
-
-**Test the Python API:**
-
-.. code-block:: python
-
-    from oscar import oscar
-    print("Oscar package imported successfully!")
+Input files can be given as ``simulation`` or ``simulation.h5``.
 
 Troubleshooting
 ---------------
@@ -73,66 +69,43 @@ Troubleshooting
 If ``h5tovtk`` is not found after installation:
 
 1. Ensure your Python scripts directory is in your PATH
-2. Try reinstalling: ``pip install --force-reinstall oscar``
-3. Check if the package is installed: ``pip show oscar``
+2. Check that the package is installed: ``pip show oscar``
+3. Run the tool as a module instead: ``python -m oscar.cli --help``
 
 **ImportError:**
 
-If you get import errors:
-
-1. Verify all dependencies are installed: ``pip install h5py vtk numpy``
-2. Check your Python version: ``python --version`` (must be >= 3.10)
-3. Try reinstalling with ``pip install --upgrade oscar``
+1. Check your Python version: ``python --version`` (must be 3.10 or newer)
+2. Reinstall: ``pip install --force-reinstall git+https://github.com/jjcremmers/oscar.git``
 
 **Permission errors:**
 
-If you get permission errors during installation:
-
-* Use a virtual environment (recommended)
-* Install for your user only: ``pip install --user oscar``
-* Use sudo (not recommended): ``sudo pip install oscar``
+Install in a virtual environment (below), or for your user only with
+``pip install --user git+https://github.com/jjcremmers/oscar.git``.
 
 Using Virtual Environments
 ---------------------------
 
-It's recommended to use a virtual environment to avoid conflicts with other packages.
+A virtual environment avoids conflicts with other packages.
 
 **Using venv:**
 
 .. code-block:: bash
 
-    # Create virtual environment
     python -m venv oscar-env
-    
-    # Activate (Linux/Mac)
-    source oscar-env/bin/activate
-    
-    # Activate (Windows)
-    oscar-env\Scripts\activate
-    
-    # Install oscar
-    pip install oscar
+    source oscar-env/bin/activate        # Windows: oscar-env\Scripts\activate
+    pip install git+https://github.com/jjcremmers/oscar.git
 
 **Using conda:**
 
 .. code-block:: bash
 
-    # Create conda environment
-    conda create -n oscar-env python=3.10
-    
-    # Activate environment
+    conda create -n oscar-env python=3.12
     conda activate oscar-env
-    
-    # Install oscar
-    pip install oscar
+    pip install git+https://github.com/jjcremmers/oscar.git
 
 Upgrading
 ---------
 
 To upgrade to the latest version::
 
-    pip install --upgrade oscar
-
-To check your current version::
-
-    pip show oscar
+    pip install --upgrade git+https://github.com/jjcremmers/oscar.git

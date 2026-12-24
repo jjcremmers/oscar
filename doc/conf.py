@@ -10,9 +10,13 @@ import os
 import sys
 sys.path.insert(0, os.path.abspath('../'))
 
+import oscar
+
 project = 'Oscar'
 copyright = '2026, Joris Remmers'
 author = 'Joris Remmers'
+release = oscar.__version__
+version = '.'.join(release.split('.')[:2])
 
 # -- General configuration ---------------------------------------------------
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#general-configuration
@@ -35,5 +39,3 @@ autodoc_member_order = 'bysource'
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#options-for-html-output
 
 html_theme = 'sphinx_rtd_theme'
-html_static_path = ['_static']
-html_css_files = ['custom.css']

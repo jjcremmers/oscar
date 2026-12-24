@@ -1,0 +1,100 @@
+# Changelog
+
+All notable changes to Oscar are listed here. Versions follow
+[semantic versioning](https://semver.org/).
+
+## [1.4.0] - Unreleased
+
+### Added
+
+- Parallel results: `ParallelOscar` reads the partition files
+  `<prefix>_p<k>.h5` of a parallel simulation as one model, matched on global
+  node and element IDs. Node fields at shared nodes are weighted by the number
+  of elements of each partition that contain the node.
+- `convert` and `convertParallel` write VTU output in three modes: `merge`
+  (one mesh per cycle, default), `pvtu` (one piece per processor plus a
+  `.pvtu` file, without seams) and `pieces` (the partitions as stored).
+- Merged VTU files have `nodeID`, `nRanks`, `elementID` and `partition` arrays.
+- `h5tovtk` options: `--mode`, `--outdir`, `--jobs`, `--ascii`, `--group`, and
+  cycle lists and ranges such as `-c 1,5,10-20`. Input can be given as
+  `simulation`, `simulation.h5` or `simulation_p0.h5`.
+- `oscar.buildGrid` returns the `vtkUnstructuredGrid` of a cycle; `writeGrid`,
+  `buildCells`, `cellLayout`, `assembleGrid` and `writePVTU` in `VTKutils`.
+- Export of a single element group with `saveAsVTU(elemGroup=...)`.
+- Support for the `familyIDs` element families: continuum, interface,
+  surface, beam and shell.
+- `oscar` objects can be closed with `close()` or used in a `with` block.
+- Regression tests for every supported element type, the converters, the
+  parallel reader and the command-line tool.
+
+### Changed
+
+- VTU files are written as zlib compressed binary by default, about 3 times
+  smaller; ASCII is available with `ascii=True` or `--ascii`.
+- Grids are built with NumPy arrays instead of one element at a time, about
+  5 times faster for large meshes. Points are stored in double precision.
+- `h5tovtk` merges the files of a parallel run into one mesh by default. Use
+  `--mode pieces` for the previous output, one file per processor.
+- PVD files refer to the VTU files by name, relative to the PVD file, and give
+  each processor its own part in `pieces` mode.
+- `saveAsVTU` returns the cycles it wrote and has a `pvd` option.
+- Packaging uses `pyproject.toml`; numpy is a declared dependency and the
+  version is defined in `oscar.__version__`.
+- Python 3.10 or newer is required; CI tests Python 3.10 to 3.13.
+
+### Fixed
+
+- Vector node fields other than `displacements` were written with the array
+  of the previous field.
+- Element data did not match the number of cells when interface elements or
+  unsupported elements were present.
+- `convertToVTU` and `convertToDat` passed the cycles as the `verbose`
+  argument; `convertToDat` ignored the cycles.
+- 6-node 3D interface elements and 16-node hexahedra raised errors.
+- `saveAsDat` wrote the element lines of both formats incorrectly and accepted
+  unknown formats.
+- `RVEutils.getFileName` failed without a prefix.
+- Node group lookups failed when the groups were stored at another level
+  than the nodes.
+- `getCoords`, `getNodeData` and `getElemData` failed for arrays of indices.
+- A VTU file that could not be written was not reported.
+- A missing processor file stopped the conversion without an error.
+
+### Removed
+
+- The `bin/h5tovtk` script; the `h5tovtk` command is installed with the
+  package.
+- The `quarantine` directory with old code.
+- `saveModes` now raises `NotImplementedError`; it never worked.
+
+## [1.3.1] - 2024-12-30
+
+- Documentation with Sphinx, published on GitHub Pages.
+
+## [1.2.9] - 2024-12-29
+
+- Maintenance release.
+
+## [1.2.1] - 2024-08-31
+
+- Faster conversion by building the element node array first.
+
+## [1.2.0] - 2024-08-24
+
+- Support for reduced files with a mesh that is the same in all cycles.
+
+## [1.1.0] - 2024-03-03
+
+- Options for the output of multiple processors.
+
+## [1.0.1] - 2024-01-03
+
+- Phase field data can be processed.
+
+## [1.0.0] - 2023-11-26
+
+- First full release.
+
+## [0.9.9] - 2023-10-08
+
+## [0.9.8] - 2023-05-19

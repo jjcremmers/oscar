@@ -451,6 +451,26 @@ Batch Processing
 Parallel File Processing
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
+The sample ``test/raasch8_16x128_p0.h5`` to ``_p3.h5`` holds a curved strip
+computed on 4 processors. ``h5tovtk test/raasch8_16x128`` merges it into one
+mesh of 4,386 nodes and 2,048 elements. The ``partition`` cell array shows
+which processor computed each element:
+
+.. image:: images/parallel_partitions.png
+   :alt: Merged mesh of the curved strip, colored by the partition of each element
+   :width: 100%
+
+In the partition files, stresses at the 136 shared nodes differ between
+processors by up to 0.37 (S22 at a peak of 6.7), because each processor
+averages over its own elements. The merged file has one value per node:
+
+.. image:: images/parallel_merged_s22.png
+   :alt: Merged S22 field on the curved strip
+   :width: 100%
+
+Both images are rendered with ``doc/images/make_images.py``; open the merged
+VTU file in ParaView and color by ``partition`` or ``S22`` for the same view.
+
 ``ParallelOscar`` reads the partition files of a parallel simulation as one
 model. It has the same methods as ``oscar``:
 

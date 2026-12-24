@@ -15,7 +15,6 @@ For installation instructions, see :doc:`install`.
    :maxdepth: 2
    :caption: Contents:
 
-   index
    about
    install
    api
@@ -173,7 +172,8 @@ For very large HDF5 files:
 Python API
 ~~~~~~~~~~
 
-The CLI internally uses the ``oscar`` class. For programmatic access, use the Python API directly:
+The CLI uses the ``convert`` function, which uses the ``oscar`` and
+``ParallelOscar`` classes. For programmatic access, use the Python API directly:
 
 .. code-block:: python
 
@@ -194,8 +194,8 @@ The CLI internally uses the ``oscar`` class. For programmatic access, use the Py
     # Export only a single element group
     h5file.saveAsVTU(prefix='boundary', elemGroup='boundary')
 
-  The ``elemGroup`` argument filters cells only. All points and point-data arrays
-  remain present in the output VTU file.
+The ``elemGroup`` argument filters cells only. All points and point-data arrays
+remain present in the output VTU file.
 
 For complete API documentation, see :doc:`api`.
 
