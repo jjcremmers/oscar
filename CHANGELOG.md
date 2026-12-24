@@ -1,9 +1,10 @@
 # Changelog
 
-All notable changes to Oscar are listed here. Versions follow
-[semantic versioning](https://semver.org/).
+All notable changes to Oscar are listed here. From 2026.12 on, versions
+are named after the year and month of the release (`YYYY.MM`); earlier
+versions used semantic versioning.
 
-## [1.4.0] - Unreleased
+## [2026.12] - 2026-12-24
 
 ### Added
 
