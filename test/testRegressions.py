@@ -156,6 +156,20 @@ class InterfaceSampleTesting(unittest.TestCase):
         self.assertEqual(grid.GetNumberOfCells(), nContinuum + 2 * nInterface)
 
 
+class PerCycleMeshTesting(unittest.TestCase):
+    """A mesh stored per cycle is available right after opening the file."""
+
+    def test_mesh_and_groups_without_setCycle(self):
+        h5 = oscar(os.path.join(SCRIPT_DIR, "pinched8.h5"))
+        self.addCleanup(h5.f.close)
+        self.assertNotIn("nodes", h5.f.keys())
+        self.assertEqual(h5.getCycle(), 1)
+        self.assertEqual(h5.nodeCount(), 578)
+        self.assertEqual(h5.elemCount(), 256)
+        self.assertIn("loadx", h5.getNodeGroupNames())
+        self.assertEqual(len(h5.getCoords()), 578)
+
+
 class ConvertFunctionTesting(SyntheticFileTestCase):
 
     def test_convertToVTU_is_not_verbose(self):

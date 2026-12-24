@@ -4,6 +4,28 @@ All notable changes to Oscar are listed here. From 2026.12 on, versions
 are named after the year and month of the release (`YYYY.MM`); earlier
 versions used semantic versioning.
 
+## [Unreleased]
+
+### Changed
+
+- The documentation is written in Markdown and built with Sphinx and MyST; the
+  API reference is generated with Doxygen from the docstrings. It is
+  published on GitHub Pages with the official Pages actions on every push to
+  `main`; pull requests build it without publishing.
+- The documentation introduces Dawn and PyFEM as codes that write the files
+  Oscar reads, and has new pages for the `h5tovtk` command and the Python API.
+
+### Fixed
+
+- A file whose mesh is stored per cycle can be used right after opening:
+  `oscar()` now starts at cycle 1 and loads its mesh and groups. Before,
+  `nodeCount()`, `getCoords()` and the groups failed until `setCycle()` was
+  called.
+- The file-format page said that a mesh at file level takes precedence over a
+  mesh in a cycle; it is the other way round.
+- The parallel example misstated the peak S22 value next to the largest
+  difference between partitions.
+
 ## [2026.12] - 2026-12-24
 
 ### Added

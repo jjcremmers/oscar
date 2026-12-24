@@ -370,7 +370,10 @@ class oscar():
                 self.familyIDs = np.zeros(len(self.offsets), dtype=int)
                                 
         if 'nodes' in self.f.keys():
-            self.coordinates  = self.f['nodes']['coordinates']                  
+            self.coordinates  = self.f['nodes']['coordinates']
+
+        # Start at cycle 1, which also loads a mesh that is stored per cycle.
+        self.setCycle( 1 )
 
 #-------------------------------------------------------------------------------
 #

@@ -49,7 +49,7 @@ coverage.xml
 
 # Jupyter Notebook checkpoints
 .ipynb_checkpoints/
-# Sphinx documentation
+# Documentation (Sphinx writes to build/docs, Doxygen to build/doxygen)
 docs/_build/
 # PyInstaller
 *.spec
