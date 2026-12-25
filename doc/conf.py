@@ -42,6 +42,9 @@ html_extra_path = [os.path.join(ROOT, "build", "doxygen")]
 if shutil.which("doxygen") is None:
     raise RuntimeError("Doxygen is needed for the API reference: install it "
                        "with your package manager, e.g. apt install doxygen.")
+# Doxygen creates only the last folder of its output path, so build/ must
+# exist; in a fresh checkout it does not.
+os.makedirs(os.path.join(ROOT, "build", "doxygen"), exist_ok=True)
 subprocess.run(["doxygen", os.path.join("doc", "doxygen", "Doxyfile")],
                cwd=ROOT, check=True,
                env=dict(os.environ, OSCAR_VERSION=release))
