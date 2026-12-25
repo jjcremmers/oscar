@@ -1,0 +1,644 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>oscar.VTKutils &mdash; Oscar 2026.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../../_static/documentation_options.js?v=67e3fa0a"></script>
+      <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../_static/js/theme.js"></script>
+    <link rel="author" title="About these documents" href="../../about.html" />
+    <link rel="index" title="Index" href="../../genindex.html" />
+    <link rel="search" title="Search" href="../../search.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../../index.html" class="icon icon-home">
+            Oscar
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <p class="caption" role="heading"><span class="caption-text">Contents:</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../about.html">Data Structure</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../install.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../api.html">Python API Reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../examples.html">Examples</a></li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../../index.html">Oscar</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="../index.html">Module code</a></li>
+      <li class="breadcrumb-item active">oscar.VTKutils</li>
+      <li class="wy-breadcrumbs-aside">
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <h1>Source code for oscar.VTKutils</h1><div class="highlight"><pre>
+<span></span><span class="sd">"""A set of classes and functions to read and transform hdf5 files in the NDF</span>
+<span class="sd">    file format.</span>
+
+<span class="sd">  (c) Joris Remmers (2021-2024)</span>
+
+<span class="sd">"""</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">vtk</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">vtk.util.numpy_support</span><span class="w"> </span><span class="kn">import</span> <span class="n">numpy_to_vtk</span><span class="p">,</span> <span class="n">numpy_to_vtkIdTypeArray</span>
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  Element to VTK cell mapping</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<span class="c1">#: Number of supported element families (0 continuum, 1 interface, 2 surface,</span>
+<span class="c1">#: 3 beam, 4 shell). Elements with a higher family ID are not exported.</span>
+<span class="n">FAMILY_COUNT</span> <span class="o">=</span> <span class="mi">5</span>
+
+<span class="n">_TRI</span>   <span class="o">=</span> <span class="n">vtk</span><span class="o">.</span><span class="n">VTK_TRIANGLE</span>
+<span class="n">_QUAD</span>  <span class="o">=</span> <span class="n">vtk</span><span class="o">.</span><span class="n">VTK_QUAD</span>
+<span class="n">_LINE</span>  <span class="o">=</span> <span class="n">vtk</span><span class="o">.</span><span class="n">VTK_LINE</span>
+
+<span class="c1"># (family, rank, number of nodes) -&gt; list of (VTK cell type, local node indices).</span>
+<span class="c1"># Higher order elements are represented by their corner nodes; an interface</span>
+<span class="c1"># element by one cell per face. Families 3 and 4 do not depend on the rank,</span>
+<span class="c1"># which is stored as None.</span>
+
+<span class="n">_LAYOUTS</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">):</span>  <span class="p">[(</span><span class="n">_TRI</span><span class="p">,</span>  <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">))],</span>
+    <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">4</span><span class="p">):</span>  <span class="p">[(</span><span class="n">_QUAD</span><span class="p">,</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">))],</span>
+    <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">6</span><span class="p">):</span>  <span class="p">[(</span><span class="n">_TRI</span><span class="p">,</span>  <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">4</span><span class="p">))],</span>
+    <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">8</span><span class="p">):</span>  <span class="p">[(</span><span class="n">_QUAD</span><span class="p">,</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">4</span><span class="p">,</span> <span class="mi">6</span><span class="p">))],</span>
+    <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">9</span><span class="p">):</span>  <span class="p">[(</span><span class="n">_QUAD</span><span class="p">,</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">4</span><span class="p">,</span> <span class="mi">6</span><span class="p">))],</span>
+    <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">4</span><span class="p">):</span>  <span class="p">[(</span><span class="n">vtk</span><span class="o">.</span><span class="n">VTK_TETRA</span><span class="p">,</span>      <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">))],</span>
+    <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">5</span><span class="p">):</span>  <span class="p">[(</span><span class="n">vtk</span><span class="o">.</span><span class="n">VTK_PYRAMID</span><span class="p">,</span>    <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">4</span><span class="p">))],</span>
+    <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">6</span><span class="p">):</span>  <span class="p">[(</span><span class="n">vtk</span><span class="o">.</span><span class="n">VTK_WEDGE</span><span class="p">,</span>      <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">4</span><span class="p">,</span> <span class="mi">5</span><span class="p">))],</span>
+    <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">8</span><span class="p">):</span>  <span class="p">[(</span><span class="n">vtk</span><span class="o">.</span><span class="n">VTK_HEXAHEDRON</span><span class="p">,</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">4</span><span class="p">,</span> <span class="mi">5</span><span class="p">,</span> <span class="mi">6</span><span class="p">,</span> <span class="mi">7</span><span class="p">))],</span>
+    <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">16</span><span class="p">):</span> <span class="p">[(</span><span class="n">vtk</span><span class="o">.</span><span class="n">VTK_HEXAHEDRON</span><span class="p">,</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">4</span><span class="p">,</span> <span class="mi">6</span><span class="p">,</span> <span class="mi">8</span><span class="p">,</span> <span class="mi">10</span><span class="p">,</span> <span class="mi">12</span><span class="p">,</span> <span class="mi">14</span><span class="p">))],</span>
+    <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">4</span><span class="p">):</span>  <span class="p">[(</span><span class="n">_LINE</span><span class="p">,</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)),</span> <span class="p">(</span><span class="n">_LINE</span><span class="p">,</span> <span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">))],</span>
+    <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">6</span><span class="p">):</span>  <span class="p">[(</span><span class="n">_TRI</span><span class="p">,</span>  <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">)),</span> <span class="p">(</span><span class="n">_TRI</span><span class="p">,</span> <span class="p">(</span><span class="mi">3</span><span class="p">,</span> <span class="mi">4</span><span class="p">,</span> <span class="mi">5</span><span class="p">))],</span>
+    <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">8</span><span class="p">):</span>  <span class="p">[(</span><span class="n">_QUAD</span><span class="p">,</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">)),</span> <span class="p">(</span><span class="n">_QUAD</span><span class="p">,</span> <span class="p">(</span><span class="mi">4</span><span class="p">,</span> <span class="mi">5</span><span class="p">,</span> <span class="mi">6</span><span class="p">,</span> <span class="mi">7</span><span class="p">))],</span>
+    <span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">2</span><span class="p">):</span>  <span class="p">[(</span><span class="n">_LINE</span><span class="p">,</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">))],</span>
+    <span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">3</span><span class="p">):</span>  <span class="p">[(</span><span class="n">_TRI</span><span class="p">,</span>  <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">))],</span>
+    <span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">4</span><span class="p">):</span>  <span class="p">[(</span><span class="n">_QUAD</span><span class="p">,</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">))],</span>
+    <span class="p">(</span><span class="mi">3</span><span class="p">,</span> <span class="kc">None</span><span class="p">,</span> <span class="mi">2</span><span class="p">):</span> <span class="p">[(</span><span class="n">_LINE</span><span class="p">,</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">))],</span>
+    <span class="p">(</span><span class="mi">3</span><span class="p">,</span> <span class="kc">None</span><span class="p">,</span> <span class="mi">3</span><span class="p">):</span> <span class="p">[(</span><span class="n">_LINE</span><span class="p">,</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">))],</span>
+    <span class="p">(</span><span class="mi">4</span><span class="p">,</span> <span class="kc">None</span><span class="p">,</span> <span class="mi">3</span><span class="p">):</span> <span class="p">[(</span><span class="n">_TRI</span><span class="p">,</span>  <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">))],</span>
+    <span class="p">(</span><span class="mi">4</span><span class="p">,</span> <span class="kc">None</span><span class="p">,</span> <span class="mi">4</span><span class="p">):</span> <span class="p">[(</span><span class="n">_QUAD</span><span class="p">,</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">))],</span>
+<span class="p">}</span>
+
+<div class="viewcode-block" id="cellLayout">
+<a class="viewcode-back" href="../../api.html#oscar.VTKutils.cellLayout">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">cellLayout</span><span class="p">(</span> <span class="n">family</span> <span class="p">:</span> <span class="nb">int</span> <span class="p">,</span> <span class="n">rank</span> <span class="p">:</span> <span class="nb">int</span> <span class="p">,</span> <span class="n">nNod</span> <span class="p">:</span> <span class="nb">int</span> <span class="p">,</span> <span class="n">strict</span> <span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">:</span>
+
+<span class="w">    </span><span class="sd">'''</span>
+<span class="sd">    Return the VTK cells that represent an element of a given kind.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        family (int): Element family: 0 continuum, 1 interface, 2 surface,</span>
+<span class="sd">            3 beam, 4 shell.</span>
+<span class="sd">        rank (int): Spatial dimension (2 or 3).</span>
+<span class="sd">        nNod (int): Number of nodes of the element.</span>
+<span class="sd">        strict (bool, optional): If True, raise for continuum elements that</span>
+<span class="sd">            have no VTK representation. If False (default), skip them.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        list: One ``(vtkCellType, nodeIndices)`` tuple per VTK cell, where</span>
+<span class="sd">            ``nodeIndices`` are positions in the element's node list. An empty</span>
+<span class="sd">            list means the element is skipped.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        NotImplementedError: If the element cannot be represented and it is</span>
+<span class="sd">            not a skippable case.</span>
+
+<span class="sd">    Examples:</span>
+<span class="sd">        &gt;&gt;&gt; cellLayout(1, 2, 4)   # 2D interface element: two lines</span>
+<span class="sd">        [(3, (0, 1)), (3, (2, 3))]</span>
+<span class="sd">    '''</span>
+
+    <span class="n">family</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">family</span><span class="p">)</span>
+    <span class="n">rank</span>   <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">rank</span><span class="p">)</span>
+    <span class="n">nNod</span>   <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">nNod</span><span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">family</span> <span class="ow">in</span> <span class="p">(</span><span class="mi">3</span><span class="p">,</span> <span class="mi">4</span><span class="p">):</span>
+        <span class="n">key</span> <span class="o">=</span> <span class="p">(</span><span class="n">family</span><span class="p">,</span> <span class="kc">None</span><span class="p">,</span> <span class="n">nNod</span><span class="p">)</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">key</span> <span class="o">=</span> <span class="p">(</span><span class="n">family</span><span class="p">,</span> <span class="n">rank</span><span class="p">,</span> <span class="n">nNod</span><span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">key</span> <span class="ow">in</span> <span class="n">_LAYOUTS</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">_LAYOUTS</span><span class="p">[</span><span class="n">key</span><span class="p">]</span>
+
+    <span class="k">if</span> <span class="n">family</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">rank</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span><span class="s1">'Only 2D and 3D continuum elements.'</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">strict</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">rank</span> <span class="o">==</span> <span class="mi">2</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span><span class="s1">'Only 3, 4, 6, 8, 9 node continuum elements in 2D.'</span><span class="p">)</span>
+            <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span><span class="s1">'Only 4, 5, 6, 8 and 16 node continuum elements in 3D.'</span><span class="p">)</span>
+        <span class="k">return</span> <span class="p">[]</span>
+    <span class="k">elif</span> <span class="n">family</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">rank</span> <span class="o">==</span> <span class="mi">2</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span><span class="s1">'Only 4 node interface elements in 2D.'</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="n">rank</span> <span class="o">==</span> <span class="mi">3</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span><span class="s1">'Only 6 and 8 node interface elements in 3D.'</span><span class="p">)</span>
+        <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span><span class="s1">'Only 2D and 3D interface elements.'</span><span class="p">)</span>
+    <span class="k">elif</span> <span class="n">family</span> <span class="o">==</span> <span class="mi">2</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">rank</span> <span class="o">==</span> <span class="mi">3</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span><span class="s1">'Only 3 and 4 node surface elements in 3D.'</span><span class="p">)</span>
+        <span class="k">return</span> <span class="p">[]</span>
+    <span class="k">elif</span> <span class="n">family</span> <span class="o">==</span> <span class="mi">3</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span><span class="s1">'Only 2 and 3 node beam elements.'</span><span class="p">)</span>
+    <span class="k">elif</span> <span class="n">family</span> <span class="o">==</span> <span class="mi">4</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span><span class="s1">'Only 3 and 4 node shell elements.'</span><span class="p">)</span>
+
+    <span class="k">return</span> <span class="p">[]</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">setCellNodes</span><span class="p">(</span> <span class="n">cell</span> <span class="p">,</span> <span class="n">elemNodes</span> <span class="p">):</span>
+
+<span class="w">    </span><span class="sd">'''</span>
+<span class="sd">    Set the point ids of a VTK cell.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        cell: VTK cell object (e.g. ``vtk.vtkQuad()``).</span>
+<span class="sd">        elemNodes (list): Node indices, in VTK ordering.</span>
+<span class="sd">    '''</span>
+
+    <span class="k">for</span> <span class="n">i</span><span class="p">,</span><span class="n">inod</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">elemNodes</span><span class="p">):</span>
+        <span class="n">cell</span><span class="o">.</span><span class="n">GetPointIds</span><span class="p">()</span><span class="o">.</span><span class="n">SetId</span><span class="p">(</span><span class="n">i</span><span class="p">,</span><span class="nb">int</span><span class="p">(</span><span class="n">inod</span><span class="p">))</span>
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<div class="viewcode-block" id="insertElement">
+<a class="viewcode-back" href="../../api.html#oscar.VTKutils.insertElement">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">insertElement</span><span class="p">(</span> <span class="n">grid</span> <span class="p">,</span> <span class="n">elemNodes</span> <span class="p">:</span> <span class="nb">list</span> <span class="p">,</span> <span class="n">rank</span> <span class="p">:</span> <span class="nb">int</span> <span class="p">,</span>
+                   <span class="n">family</span> <span class="p">:</span> <span class="nb">int</span> <span class="p">,</span> <span class="n">strict</span> <span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+
+<span class="w">    </span><span class="sd">'''</span>
+<span class="sd">    Insert the VTK cell(s) that represent one finite element.</span>
+
+<span class="sd">    The element is mapped on VTK cells with :func:`cellLayout`. For whole</span>
+<span class="sd">    meshes, :func:`buildCells` does the same for all elements at once and is</span>
+<span class="sd">    much faster.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        grid: ``vtkUnstructuredGrid`` to which the cell(s) are added.</span>
+<span class="sd">        elemNodes (list): Node indices of the element.</span>
+<span class="sd">        rank (int): Spatial dimension (2 or 3).</span>
+<span class="sd">        family (int): Element family: 0 continuum, 1 interface, 2 surface,</span>
+<span class="sd">            3 beam, 4 shell.</span>
+<span class="sd">        strict (bool, optional): If True, raise for continuum elements that</span>
+<span class="sd">            have no VTK representation. If False (default), skip them.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        int: Number of cells added to the grid (0, 1 or 2).</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        NotImplementedError: If the element cannot be represented and it is</span>
+<span class="sd">            not a skippable case.</span>
+<span class="sd">    '''</span>
+
+    <span class="n">elemNodes</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">elemNodes</span><span class="p">)</span>
+
+    <span class="n">layout</span> <span class="o">=</span> <span class="n">cellLayout</span><span class="p">(</span> <span class="n">family</span> <span class="p">,</span> <span class="n">rank</span> <span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">elemNodes</span><span class="p">)</span> <span class="p">,</span> <span class="n">strict</span> <span class="p">)</span>
+
+    <span class="k">for</span> <span class="n">cellType</span><span class="p">,</span> <span class="n">idx</span> <span class="ow">in</span> <span class="n">layout</span><span class="p">:</span>
+        <span class="n">nodes</span> <span class="o">=</span> <span class="p">[</span> <span class="nb">int</span><span class="p">(</span><span class="n">n</span><span class="p">)</span> <span class="k">for</span> <span class="n">n</span> <span class="ow">in</span> <span class="n">elemNodes</span><span class="p">[</span><span class="nb">list</span><span class="p">(</span><span class="n">idx</span><span class="p">)]</span> <span class="p">]</span>
+        <span class="n">grid</span><span class="o">.</span><span class="n">InsertNextCell</span><span class="p">(</span> <span class="n">cellType</span> <span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">nodes</span><span class="p">)</span> <span class="p">,</span> <span class="n">nodes</span> <span class="p">)</span>
+
+    <span class="k">return</span> <span class="nb">len</span><span class="p">(</span><span class="n">layout</span><span class="p">)</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  buildCells</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<div class="viewcode-block" id="buildCells">
+<a class="viewcode-back" href="../../api.html#oscar.VTKutils.buildCells">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">buildCells</span><span class="p">(</span> <span class="n">connectivity</span> <span class="p">,</span> <span class="n">offsets</span> <span class="p">,</span> <span class="n">familyIDs</span> <span class="p">,</span> <span class="n">elemIndices</span> <span class="p">,</span> <span class="n">rank</span> <span class="p">:</span> <span class="nb">int</span> <span class="p">,</span>
+                <span class="n">strict</span> <span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span> <span class="p">):</span>
+
+<span class="w">    </span><span class="sd">'''</span>
+<span class="sd">    Convert elements to VTK cell arrays in one vectorised pass.</span>
+
+<span class="sd">    Elements are mapped on cells with :func:`cellLayout`. The cells keep the</span>
+<span class="sd">    order of ``elemIndices``; the cells of an element that is stored as two</span>
+<span class="sd">    cells (interface elements) are consecutive.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        connectivity (array): Flat array of node indices of all elements.</span>
+<span class="sd">        offsets (array): End offset of each element in ``connectivity``.</span>
+<span class="sd">        familyIDs (array): Family ID of each element.</span>
+<span class="sd">        elemIndices (array): Indices of the elements to convert.</span>
+<span class="sd">        rank (int): Spatial dimension (2 or 3).</span>
+<span class="sd">        strict (bool, optional): Passed to :func:`cellLayout`.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        tuple: ``(cellTypes, cellOffsets, cellConnectivity, cellsPerElem)``:</span>
+<span class="sd">            the VTK type of every cell (uint8), the start of every cell in</span>
+<span class="sd">            ``cellConnectivity`` plus its total length (int64, one more entry</span>
+<span class="sd">            than there are cells), the node indices of all cells (int64), and</span>
+<span class="sd">            the number of cells created for each element in ``elemIndices``.</span>
+<span class="sd">    '''</span>
+
+    <span class="n">connectivity</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">connectivity</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span>
+    <span class="n">allOffsets</span>   <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(([</span><span class="mi">0</span><span class="p">],</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">offsets</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)))</span>
+    <span class="n">familyIDs</span>    <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">familyIDs</span><span class="p">)</span>
+    <span class="n">elemIndices</span>  <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">elemIndices</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">)</span>
+
+    <span class="n">starts</span> <span class="o">=</span> <span class="n">allOffsets</span><span class="p">[</span><span class="n">elemIndices</span><span class="p">]</span>
+    <span class="n">nNods</span>  <span class="o">=</span> <span class="n">allOffsets</span><span class="p">[</span><span class="n">elemIndices</span> <span class="o">+</span> <span class="mi">1</span><span class="p">]</span> <span class="o">-</span> <span class="n">starts</span>
+    <span class="n">fams</span>   <span class="o">=</span> <span class="n">familyIDs</span><span class="p">[</span><span class="n">elemIndices</span><span class="p">]</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span>
+
+    <span class="c1"># Collect the cells per (family, node count) combination.</span>
+
+    <span class="n">chunkPos</span>   <span class="o">=</span> <span class="p">[]</span>   <span class="c1"># position of the element in elemIndices</span>
+    <span class="n">chunkSub</span>   <span class="o">=</span> <span class="p">[]</span>   <span class="c1"># number of the cell within the element (0 or 1)</span>
+    <span class="n">chunkType</span>  <span class="o">=</span> <span class="p">[]</span>
+    <span class="n">chunkSize</span>  <span class="o">=</span> <span class="p">[]</span>
+    <span class="n">chunkNodes</span> <span class="o">=</span> <span class="p">[]</span>
+
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">elemIndices</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="n">combos</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">stack</span><span class="p">((</span><span class="n">fams</span><span class="p">,</span> <span class="n">nNods</span><span class="p">),</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span> <span class="p">)</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">combos</span> <span class="o">=</span> <span class="p">[]</span>
+
+    <span class="k">for</span> <span class="n">fam</span><span class="p">,</span> <span class="n">nNod</span> <span class="ow">in</span> <span class="n">combos</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">fam</span> <span class="o">&gt;=</span> <span class="n">FAMILY_COUNT</span><span class="p">:</span>
+            <span class="k">continue</span>
+
+        <span class="n">layout</span> <span class="o">=</span> <span class="n">cellLayout</span><span class="p">(</span> <span class="n">fam</span> <span class="p">,</span> <span class="n">rank</span> <span class="p">,</span> <span class="n">nNod</span> <span class="p">,</span> <span class="n">strict</span> <span class="p">)</span>
+
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">layout</span><span class="p">:</span>
+            <span class="k">continue</span>
+
+        <span class="n">pos</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nonzero</span><span class="p">(</span> <span class="p">(</span><span class="n">fams</span> <span class="o">==</span> <span class="n">fam</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">nNods</span> <span class="o">==</span> <span class="n">nNod</span><span class="p">)</span> <span class="p">)[</span><span class="mi">0</span><span class="p">]</span>
+
+        <span class="k">for</span> <span class="n">sub</span><span class="p">,</span> <span class="p">(</span><span class="n">cellType</span><span class="p">,</span> <span class="n">idx</span><span class="p">)</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">layout</span><span class="p">):</span>
+            <span class="n">idx</span>   <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">idx</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span>
+            <span class="n">nodes</span> <span class="o">=</span> <span class="n">connectivity</span><span class="p">[</span> <span class="n">starts</span><span class="p">[</span><span class="n">pos</span><span class="p">][:,</span><span class="kc">None</span><span class="p">]</span> <span class="o">+</span> <span class="n">idx</span><span class="p">[</span><span class="kc">None</span><span class="p">,:]</span> <span class="p">]</span>
+
+            <span class="n">chunkPos</span><span class="o">.</span><span class="n">append</span>  <span class="p">(</span> <span class="n">pos</span> <span class="p">)</span>
+            <span class="n">chunkSub</span><span class="o">.</span><span class="n">append</span>  <span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">pos</span><span class="p">),</span> <span class="n">sub</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span> <span class="p">)</span>
+            <span class="n">chunkType</span><span class="o">.</span><span class="n">append</span> <span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">pos</span><span class="p">),</span> <span class="n">cellType</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">uint8</span><span class="p">)</span> <span class="p">)</span>
+            <span class="n">chunkSize</span><span class="o">.</span><span class="n">append</span> <span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">pos</span><span class="p">),</span> <span class="nb">len</span><span class="p">(</span><span class="n">idx</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span> <span class="p">)</span>
+            <span class="n">chunkNodes</span><span class="o">.</span><span class="n">append</span><span class="p">(</span> <span class="n">nodes</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">)</span> <span class="p">)</span>
+
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">chunkPos</span><span class="p">:</span>
+        <span class="k">return</span> <span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">uint8</span><span class="p">)</span> <span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span> <span class="p">,</span>
+                 <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span> <span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">elemIndices</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span> <span class="p">)</span>
+
+    <span class="n">pos</span>   <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span><span class="n">chunkPos</span><span class="p">)</span>
+    <span class="n">sub</span>   <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span><span class="n">chunkSub</span><span class="p">)</span>
+    <span class="n">types</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span><span class="n">chunkType</span><span class="p">)</span>
+    <span class="n">sizes</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span><span class="n">chunkSize</span><span class="p">)</span>
+    <span class="n">nodes</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span><span class="n">chunkNodes</span><span class="p">)</span>
+
+    <span class="c1"># Put the cells in element order. Each cell is a run of 'sizes' entries</span>
+    <span class="c1"># in 'nodes'; gather the runs in the new order.</span>
+
+    <span class="n">oldStarts</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(([</span><span class="mi">0</span><span class="p">],</span> <span class="n">np</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="n">sizes</span><span class="p">)[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]))</span>
+
+    <span class="n">order</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">lexsort</span><span class="p">((</span><span class="n">sub</span><span class="p">,</span> <span class="n">pos</span><span class="p">))</span>
+
+    <span class="n">sizes</span> <span class="o">=</span> <span class="n">sizes</span><span class="p">[</span><span class="n">order</span><span class="p">]</span>
+    <span class="n">types</span> <span class="o">=</span> <span class="n">types</span><span class="p">[</span><span class="n">order</span><span class="p">]</span>
+
+    <span class="n">cellOffsets</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(([</span><span class="mi">0</span><span class="p">],</span> <span class="n">np</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="n">sizes</span><span class="p">)))</span>
+
+    <span class="n">gather</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">repeat</span><span class="p">(</span> <span class="n">oldStarts</span><span class="p">[</span><span class="n">order</span><span class="p">]</span> <span class="o">-</span> <span class="n">cellOffsets</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="p">,</span> <span class="n">sizes</span> <span class="p">)</span> <span class="o">+</span> \
+             <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span> <span class="n">cellOffsets</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="p">)</span>
+
+    <span class="n">cellsPerElem</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">bincount</span><span class="p">(</span> <span class="n">pos</span> <span class="p">,</span> <span class="n">minlength</span><span class="o">=</span><span class="nb">len</span><span class="p">(</span><span class="n">elemIndices</span><span class="p">)</span> <span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">types</span> <span class="p">,</span> <span class="n">cellOffsets</span> <span class="p">,</span> <span class="n">nodes</span><span class="p">[</span><span class="n">gather</span><span class="p">]</span> <span class="p">,</span> <span class="n">cellsPerElem</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  Grid helpers</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<div class="viewcode-block" id="setGridCells">
+<a class="viewcode-back" href="../../api.html#oscar.VTKutils.setGridCells">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">setGridCells</span><span class="p">(</span> <span class="n">grid</span> <span class="p">,</span> <span class="n">cellTypes</span> <span class="p">,</span> <span class="n">cellOffsets</span> <span class="p">,</span> <span class="n">cellConnectivity</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+
+<span class="w">    </span><span class="sd">'''</span>
+<span class="sd">    Set the cells of a ``vtkUnstructuredGrid`` from the arrays of :func:`buildCells`.</span>
+<span class="sd">    '''</span>
+
+    <span class="n">cells</span> <span class="o">=</span> <span class="n">vtk</span><span class="o">.</span><span class="n">vtkCellArray</span><span class="p">()</span>
+    <span class="n">cells</span><span class="o">.</span><span class="n">SetData</span><span class="p">(</span> <span class="n">numpy_to_vtkIdTypeArray</span><span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">ascontiguousarray</span><span class="p">(</span><span class="n">cellOffsets</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">),</span> <span class="n">deep</span><span class="o">=</span><span class="kc">True</span> <span class="p">),</span>
+                   <span class="n">numpy_to_vtkIdTypeArray</span><span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">ascontiguousarray</span><span class="p">(</span><span class="n">cellConnectivity</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">),</span> <span class="n">deep</span><span class="o">=</span><span class="kc">True</span> <span class="p">)</span> <span class="p">)</span>
+
+    <span class="n">types</span> <span class="o">=</span> <span class="n">numpy_to_vtk</span><span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">ascontiguousarray</span><span class="p">(</span><span class="n">cellTypes</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">uint8</span><span class="p">),</span> <span class="n">deep</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+                          <span class="n">array_type</span><span class="o">=</span><span class="n">vtk</span><span class="o">.</span><span class="n">VTK_UNSIGNED_CHAR</span> <span class="p">)</span>
+
+    <span class="n">grid</span><span class="o">.</span><span class="n">SetCells</span><span class="p">(</span> <span class="n">types</span> <span class="p">,</span> <span class="n">cells</span> <span class="p">)</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<div class="viewcode-block" id="toVTKArray">
+<a class="viewcode-back" href="../../api.html#oscar.VTKutils.toVTKArray">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">toVTKArray</span><span class="p">(</span> <span class="n">name</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">,</span> <span class="n">data</span> <span class="p">):</span>
+
+<span class="w">    </span><span class="sd">'''</span>
+<span class="sd">    Convert a 1D or 2D numpy array to a named ``vtkDoubleArray``.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        name (str): Array name.</span>
+<span class="sd">        data (array): Values, shape ``(n,)`` or ``(n, components)``.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        vtkDoubleArray: Deep copy of the data.</span>
+<span class="sd">    '''</span>
+
+    <span class="n">data</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ascontiguousarray</span><span class="p">(</span> <span class="n">data</span> <span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float64</span> <span class="p">)</span>
+
+    <span class="n">array</span> <span class="o">=</span> <span class="n">numpy_to_vtk</span><span class="p">(</span> <span class="n">data</span> <span class="p">,</span> <span class="n">deep</span><span class="o">=</span><span class="kc">True</span> <span class="p">,</span> <span class="n">array_type</span><span class="o">=</span><span class="n">vtk</span><span class="o">.</span><span class="n">VTK_DOUBLE</span> <span class="p">)</span>
+    <span class="n">array</span><span class="o">.</span><span class="n">SetName</span><span class="p">(</span> <span class="n">name</span> <span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">array</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">toVTKIdArray</span><span class="p">(</span> <span class="n">name</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">,</span> <span class="n">data</span> <span class="p">):</span>
+
+<span class="w">    </span><span class="sd">'''</span>
+<span class="sd">    Convert a 1D integer numpy array to a named ``vtkIdTypeArray``.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        name (str): Array name.</span>
+<span class="sd">        data (array): Integer values, shape ``(n,)``.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        vtkIdTypeArray: Deep copy of the data.</span>
+<span class="sd">    '''</span>
+
+    <span class="n">array</span> <span class="o">=</span> <span class="n">numpy_to_vtkIdTypeArray</span><span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">ascontiguousarray</span><span class="p">(</span> <span class="n">data</span> <span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span> <span class="p">)</span> <span class="p">,</span> <span class="n">deep</span><span class="o">=</span><span class="kc">True</span> <span class="p">)</span>
+    <span class="n">array</span><span class="o">.</span><span class="n">SetName</span><span class="p">(</span> <span class="n">name</span> <span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">array</span>
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  assembleGrid</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_toArray</span><span class="p">(</span> <span class="n">name</span> <span class="p">,</span> <span class="n">data</span> <span class="p">):</span>
+
+    <span class="n">data</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="n">data</span> <span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">data</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="ow">in</span> <span class="s1">'iu'</span> <span class="ow">and</span> <span class="n">data</span><span class="o">.</span><span class="n">ndim</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">toVTKIdArray</span><span class="p">(</span> <span class="n">name</span> <span class="p">,</span> <span class="n">data</span> <span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">toVTKArray</span><span class="p">(</span> <span class="n">name</span> <span class="p">,</span> <span class="n">data</span> <span class="p">)</span>
+
+<div class="viewcode-block" id="assembleGrid">
+<a class="viewcode-back" href="../../api.html#oscar.VTKutils.assembleGrid">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">assembleGrid</span><span class="p">(</span> <span class="n">coords3</span> <span class="p">,</span> <span class="n">connectivity</span> <span class="p">,</span> <span class="n">offsets</span> <span class="p">,</span> <span class="n">familyIDs</span> <span class="p">,</span> <span class="n">elemIndices</span> <span class="p">,</span>
+                  <span class="n">rank</span> <span class="p">:</span> <span class="nb">int</span> <span class="p">,</span> <span class="n">nodeData</span> <span class="o">=</span> <span class="p">()</span> <span class="p">,</span> <span class="n">elemData</span> <span class="o">=</span> <span class="p">()</span> <span class="p">,</span>
+                  <span class="n">globalNodeIds</span> <span class="o">=</span> <span class="kc">None</span> <span class="p">):</span>
+
+<span class="w">    </span><span class="sd">'''</span>
+<span class="sd">    Build a ``vtkUnstructuredGrid`` from mesh arrays and field data.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        coords3 (array): Node coordinates, shape ``(nNodes, 3)``.</span>
+<span class="sd">        connectivity (array): Flat array of node indices of all elements.</span>
+<span class="sd">        offsets (array): End offset of each element in ``connectivity``.</span>
+<span class="sd">        familyIDs (array): Family ID of each element.</span>
+<span class="sd">        elemIndices (array): Indices of the elements to include.</span>
+<span class="sd">        rank (int): Spatial dimension (2 or 3).</span>
+<span class="sd">        nodeData (iterable, optional): ``(name, values)`` pairs with one value</span>
+<span class="sd">            (or row) per node.</span>
+<span class="sd">        elemData (iterable, optional): ``(name, values)`` pairs with one value</span>
+<span class="sd">            (or row) per element in ``elemIndices``. Values are repeated for</span>
+<span class="sd">            elements that are stored as more than one cell and dropped for</span>
+<span class="sd">            skipped elements, so that each array has one value per cell.</span>
+<span class="sd">        globalNodeIds (array, optional): Global ID of every node. Stored as the</span>
+<span class="sd">            ``GlobalNodeIds`` point array and marked as the global IDs of the</span>
+<span class="sd">            grid, which ParaView uses to match nodes between pieces.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        tuple: ``(grid, cellsPerElem)``: the grid and the number of cells</span>
+<span class="sd">            created for each element in ``elemIndices``.</span>
+
+<span class="sd">    Integer arrays are stored as ``vtkIdTypeArray``, all others as</span>
+<span class="sd">    ``vtkDoubleArray``.</span>
+<span class="sd">    '''</span>
+
+    <span class="n">grid</span> <span class="o">=</span> <span class="n">vtk</span><span class="o">.</span><span class="n">vtkUnstructuredGrid</span><span class="p">()</span>
+
+    <span class="n">points</span> <span class="o">=</span> <span class="n">vtk</span><span class="o">.</span><span class="n">vtkPoints</span><span class="p">()</span>
+    <span class="n">points</span><span class="o">.</span><span class="n">SetData</span><span class="p">(</span> <span class="n">toVTKArray</span><span class="p">(</span> <span class="s2">"Points"</span> <span class="p">,</span> <span class="n">coords3</span> <span class="p">)</span> <span class="p">)</span>
+    <span class="n">grid</span><span class="o">.</span><span class="n">SetPoints</span><span class="p">(</span> <span class="n">points</span> <span class="p">)</span>
+
+    <span class="n">cellTypes</span><span class="p">,</span> <span class="n">cellOffsets</span><span class="p">,</span> <span class="n">cellConn</span><span class="p">,</span> <span class="n">cellsPerElem</span> <span class="o">=</span> \
+        <span class="n">buildCells</span><span class="p">(</span> <span class="n">connectivity</span> <span class="p">,</span> <span class="n">offsets</span> <span class="p">,</span> <span class="n">familyIDs</span> <span class="p">,</span> <span class="n">elemIndices</span> <span class="p">,</span> <span class="n">rank</span> <span class="p">)</span>
+
+    <span class="n">setGridCells</span><span class="p">(</span> <span class="n">grid</span> <span class="p">,</span> <span class="n">cellTypes</span> <span class="p">,</span> <span class="n">cellOffsets</span> <span class="p">,</span> <span class="n">cellConn</span> <span class="p">)</span>
+
+    <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">values</span> <span class="ow">in</span> <span class="n">nodeData</span><span class="p">:</span>
+        <span class="n">grid</span><span class="o">.</span><span class="n">GetPointData</span><span class="p">()</span><span class="o">.</span><span class="n">AddArray</span><span class="p">(</span> <span class="n">_toArray</span><span class="p">(</span> <span class="n">name</span> <span class="p">,</span> <span class="n">values</span> <span class="p">)</span> <span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">globalNodeIds</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">grid</span><span class="o">.</span><span class="n">GetPointData</span><span class="p">()</span><span class="o">.</span><span class="n">SetGlobalIds</span><span class="p">(</span> <span class="n">toVTKIdArray</span><span class="p">(</span> <span class="s2">"GlobalNodeIds"</span> <span class="p">,</span> <span class="n">globalNodeIds</span> <span class="p">)</span> <span class="p">)</span>
+
+    <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">values</span> <span class="ow">in</span> <span class="n">elemData</span><span class="p">:</span>
+        <span class="n">values</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">repeat</span><span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="n">values</span> <span class="p">)</span> <span class="p">,</span> <span class="n">cellsPerElem</span> <span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span> <span class="p">)</span>
+        <span class="n">grid</span><span class="o">.</span><span class="n">GetCellData</span><span class="p">()</span><span class="o">.</span><span class="n">AddArray</span><span class="p">(</span> <span class="n">_toArray</span><span class="p">(</span> <span class="n">name</span> <span class="p">,</span> <span class="n">values</span> <span class="p">)</span> <span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">grid</span> <span class="p">,</span> <span class="n">cellsPerElem</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<div class="viewcode-block" id="writeGrid">
+<a class="viewcode-back" href="../../api.html#oscar.VTKutils.writeGrid">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">writeGrid</span><span class="p">(</span> <span class="n">grid</span> <span class="p">,</span> <span class="n">fileName</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">,</span> <span class="n">ascii</span> <span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+
+<span class="w">    </span><span class="sd">'''</span>
+<span class="sd">    Write a ``vtkUnstructuredGrid`` to a VTU file.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        grid: ``vtkUnstructuredGrid`` to write.</span>
+<span class="sd">        fileName (str): Output file name, normally ending in ``.vtu``.</span>
+<span class="sd">        ascii (bool, optional): If True, write human readable ASCII data.</span>
+<span class="sd">            If False (default), write zlib compressed binary data, which is</span>
+<span class="sd">            smaller and faster to read.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        RuntimeError: If the file cannot be written.</span>
+<span class="sd">    '''</span>
+
+    <span class="n">writer</span> <span class="o">=</span> <span class="n">vtk</span><span class="o">.</span><span class="n">vtkXMLUnstructuredGridWriter</span><span class="p">()</span>
+    <span class="n">writer</span><span class="o">.</span><span class="n">SetFileName</span><span class="p">(</span> <span class="n">fileName</span> <span class="p">)</span>
+    <span class="n">writer</span><span class="o">.</span><span class="n">SetInputData</span><span class="p">(</span> <span class="n">grid</span> <span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">ascii</span><span class="p">:</span>
+        <span class="n">writer</span><span class="o">.</span><span class="n">SetDataModeToAscii</span><span class="p">()</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">writer</span><span class="o">.</span><span class="n">SetDataModeToAppended</span><span class="p">()</span>
+        <span class="n">writer</span><span class="o">.</span><span class="n">EncodeAppendedDataOff</span><span class="p">()</span>
+        <span class="n">writer</span><span class="o">.</span><span class="n">SetCompressorTypeToZLib</span><span class="p">()</span>
+
+    <span class="c1"># Write() returns 1 even when the file cannot be created; the error code</span>
+    <span class="c1"># tells whether it succeeded.</span>
+
+    <span class="n">writer</span><span class="o">.</span><span class="n">Write</span><span class="p">()</span>
+
+    <span class="k">if</span> <span class="n">writer</span><span class="o">.</span><span class="n">GetErrorCode</span><span class="p">()</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="n">reason</span> <span class="o">=</span> <span class="n">vtk</span><span class="o">.</span><span class="n">vtkErrorCode</span><span class="o">.</span><span class="n">GetStringFromErrorCode</span><span class="p">(</span> <span class="n">writer</span><span class="o">.</span><span class="n">GetErrorCode</span><span class="p">()</span> <span class="p">)</span>
+        <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"writeGrid: could not write '</span><span class="si">{</span><span class="n">fileName</span><span class="si">}</span><span class="s2">': </span><span class="si">{</span><span class="n">reason</span><span class="si">}</span><span class="s2">."</span><span class="p">)</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  writePVTU</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<span class="n">_XML_TYPES</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="n">vtk</span><span class="o">.</span><span class="n">VTK_DOUBLE</span>        <span class="p">:</span> <span class="s2">"Float64"</span><span class="p">,</span>
+    <span class="n">vtk</span><span class="o">.</span><span class="n">VTK_FLOAT</span>         <span class="p">:</span> <span class="s2">"Float32"</span><span class="p">,</span>
+    <span class="n">vtk</span><span class="o">.</span><span class="n">VTK_ID_TYPE</span>       <span class="p">:</span> <span class="s2">"Int</span><span class="si">%d</span><span class="s2">"</span> <span class="o">%</span> <span class="p">(</span> <span class="mi">8</span> <span class="o">*</span> <span class="n">vtk</span><span class="o">.</span><span class="n">vtkIdTypeArray</span><span class="p">()</span><span class="o">.</span><span class="n">GetDataTypeSize</span><span class="p">()</span> <span class="p">),</span>
+    <span class="n">vtk</span><span class="o">.</span><span class="n">VTK_LONG_LONG</span>     <span class="p">:</span> <span class="s2">"Int64"</span><span class="p">,</span>
+    <span class="n">vtk</span><span class="o">.</span><span class="n">VTK_INT</span>           <span class="p">:</span> <span class="s2">"Int32"</span><span class="p">,</span>
+    <span class="n">vtk</span><span class="o">.</span><span class="n">VTK_UNSIGNED_CHAR</span> <span class="p">:</span> <span class="s2">"UInt8"</span><span class="p">,</span>
+<span class="p">}</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_pDataArrays</span><span class="p">(</span> <span class="n">dsa</span> <span class="p">,</span> <span class="n">tag</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">,</span> <span class="n">indent</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+
+    <span class="n">attrs</span> <span class="o">=</span> <span class="s2">""</span>
+    <span class="n">globalIds</span> <span class="o">=</span> <span class="n">dsa</span><span class="o">.</span><span class="n">GetGlobalIds</span><span class="p">()</span>
+
+    <span class="k">if</span> <span class="n">globalIds</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">globalIds</span><span class="o">.</span><span class="n">GetName</span><span class="p">():</span>
+        <span class="n">attrs</span> <span class="o">=</span> <span class="s1">' GlobalIds="</span><span class="si">%s</span><span class="s1">"'</span> <span class="o">%</span> <span class="n">globalIds</span><span class="o">.</span><span class="n">GetName</span><span class="p">()</span>
+
+    <span class="n">lines</span> <span class="o">=</span> <span class="p">[</span> <span class="n">indent</span> <span class="o">+</span> <span class="s2">"&lt;</span><span class="si">%s%s</span><span class="s2">&gt;"</span> <span class="o">%</span> <span class="p">(</span> <span class="n">tag</span> <span class="p">,</span> <span class="n">attrs</span> <span class="p">)</span> <span class="p">]</span>
+
+    <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span> <span class="n">dsa</span><span class="o">.</span><span class="n">GetNumberOfArrays</span><span class="p">()</span> <span class="p">):</span>
+        <span class="n">array</span> <span class="o">=</span> <span class="n">dsa</span><span class="o">.</span><span class="n">GetAbstractArray</span><span class="p">(</span><span class="n">i</span><span class="p">)</span>
+        <span class="n">lines</span><span class="o">.</span><span class="n">append</span><span class="p">(</span> <span class="n">indent</span> <span class="o">+</span> <span class="s1">'  &lt;PDataArray type="</span><span class="si">%s</span><span class="s1">" Name="</span><span class="si">%s</span><span class="s1">" NumberOfComponents="</span><span class="si">%d</span><span class="s1">"/&gt;'</span>
+                      <span class="o">%</span> <span class="p">(</span> <span class="n">_XML_TYPES</span><span class="p">[</span><span class="n">array</span><span class="o">.</span><span class="n">GetDataType</span><span class="p">()]</span> <span class="p">,</span> <span class="n">array</span><span class="o">.</span><span class="n">GetName</span><span class="p">()</span> <span class="p">,</span>
+                          <span class="n">array</span><span class="o">.</span><span class="n">GetNumberOfComponents</span><span class="p">()</span> <span class="p">)</span> <span class="p">)</span>
+
+    <span class="n">lines</span><span class="o">.</span><span class="n">append</span><span class="p">(</span> <span class="n">indent</span> <span class="o">+</span> <span class="s2">"&lt;/</span><span class="si">%s</span><span class="s2">&gt;"</span> <span class="o">%</span> <span class="n">tag</span> <span class="p">)</span>
+
+    <span class="k">return</span> <span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="o">.</span><span class="n">join</span><span class="p">(</span> <span class="n">lines</span> <span class="p">)</span>
+
+<div class="viewcode-block" id="writePVTU">
+<a class="viewcode-back" href="../../api.html#oscar.VTKutils.writePVTU">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">writePVTU</span><span class="p">(</span> <span class="n">fileName</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">,</span> <span class="n">pieceFiles</span> <span class="p">:</span> <span class="nb">list</span> <span class="p">,</span> <span class="n">grid</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+
+<span class="w">    </span><span class="sd">'''</span>
+<span class="sd">    Write a parallel VTU (``.pvtu``) file that combines VTU pieces.</span>
+
+<span class="sd">    ParaView opens the ``.pvtu`` file as one dataset made of the pieces.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        fileName (str): Output file name, normally ending in ``.pvtu``.</span>
+<span class="sd">        pieceFiles (list): File names of the pieces, relative to the</span>
+<span class="sd">            directory of ``fileName``.</span>
+<span class="sd">        grid: One of the pieces (``vtkUnstructuredGrid``); its arrays describe</span>
+<span class="sd">            the arrays of all pieces.</span>
+<span class="sd">    '''</span>
+
+    <span class="n">points</span> <span class="o">=</span> <span class="n">grid</span><span class="o">.</span><span class="n">GetPoints</span><span class="p">()</span><span class="o">.</span><span class="n">GetData</span><span class="p">()</span>
+
+    <span class="n">lines</span> <span class="o">=</span> <span class="p">[</span> <span class="s1">'&lt;?xml version="1.0"?&gt;'</span> <span class="p">,</span>
+              <span class="s1">'&lt;VTKFile type="PUnstructuredGrid" version="0.1" byte_order="LittleEndian"&gt;'</span> <span class="p">,</span>
+              <span class="s1">'  &lt;PUnstructuredGrid GhostLevel="0"&gt;'</span> <span class="p">,</span>
+              <span class="n">_pDataArrays</span><span class="p">(</span> <span class="n">grid</span><span class="o">.</span><span class="n">GetPointData</span><span class="p">()</span> <span class="p">,</span> <span class="s2">"PPointData"</span> <span class="p">,</span> <span class="s2">"    "</span> <span class="p">)</span> <span class="p">,</span>
+              <span class="n">_pDataArrays</span><span class="p">(</span> <span class="n">grid</span><span class="o">.</span><span class="n">GetCellData</span><span class="p">()</span>  <span class="p">,</span> <span class="s2">"PCellData"</span>  <span class="p">,</span> <span class="s2">"    "</span> <span class="p">)</span> <span class="p">,</span>
+              <span class="s1">'    &lt;PPoints&gt;'</span> <span class="p">,</span>
+              <span class="s1">'      &lt;PDataArray type="</span><span class="si">%s</span><span class="s1">" NumberOfComponents="3"/&gt;'</span> <span class="o">%</span> <span class="n">_XML_TYPES</span><span class="p">[</span><span class="n">points</span><span class="o">.</span><span class="n">GetDataType</span><span class="p">()]</span> <span class="p">,</span>
+              <span class="s1">'    &lt;/PPoints&gt;'</span> <span class="p">]</span>
+
+    <span class="k">for</span> <span class="n">piece</span> <span class="ow">in</span> <span class="n">pieceFiles</span><span class="p">:</span>
+        <span class="n">lines</span><span class="o">.</span><span class="n">append</span><span class="p">(</span> <span class="s1">'    &lt;Piece Source="</span><span class="si">%s</span><span class="s1">"/&gt;'</span> <span class="o">%</span> <span class="n">piece</span> <span class="p">)</span>
+
+    <span class="n">lines</span> <span class="o">+=</span> <span class="p">[</span> <span class="s1">'  &lt;/PUnstructuredGrid&gt;'</span> <span class="p">,</span> <span class="s1">'&lt;/VTKFile&gt;'</span> <span class="p">,</span> <span class="s1">''</span> <span class="p">]</span>
+
+    <span class="k">with</span> <span class="nb">open</span><span class="p">(</span> <span class="n">fileName</span> <span class="p">,</span> <span class="s1">'w'</span> <span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
+        <span class="n">f</span><span class="o">.</span><span class="n">write</span><span class="p">(</span> <span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="o">.</span><span class="n">join</span><span class="p">(</span> <span class="n">lines</span> <span class="p">)</span> <span class="p">)</span></div>
+
+</pre></div>
+
+           </div>
+          </div>
+          <footer>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2026, Joris Remmers.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

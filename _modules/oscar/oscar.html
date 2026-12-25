@@ -1,0 +1,1587 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>oscar.oscar &mdash; Oscar 2026.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../../_static/documentation_options.js?v=67e3fa0a"></script>
+      <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../_static/js/theme.js"></script>
+    <link rel="author" title="About these documents" href="../../about.html" />
+    <link rel="index" title="Index" href="../../genindex.html" />
+    <link rel="search" title="Search" href="../../search.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../../index.html" class="icon icon-home">
+            Oscar
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <p class="caption" role="heading"><span class="caption-text">Contents:</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../about.html">Data Structure</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../install.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../api.html">Python API Reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../examples.html">Examples</a></li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../../index.html">Oscar</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="../index.html">Module code</a></li>
+      <li class="breadcrumb-item active">oscar.oscar</li>
+      <li class="wy-breadcrumbs-aside">
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <h1>Source code for oscar.oscar</h1><div class="highlight"><pre>
+<span></span><span class="sd">"""A set of classes and functions to read and transform hdf5 files in the NDF </span>
+<span class="sd">    file format.</span>
+
+<span class="sd">  (c) Joris Remmers (2021-2023)</span>
+<span class="sd">  </span>
+<span class="sd">"""</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">h5py</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">shutil</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">vtk</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+    
+<span class="kn">from</span><span class="w"> </span><span class="nn">.VTKutils</span><span class="w"> </span><span class="kn">import</span> <span class="n">insertElement</span><span class="p">,</span> <span class="n">assembleGrid</span><span class="p">,</span> <span class="n">writeGrid</span>
+
+<span class="n">familyNames</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"continuum"</span><span class="p">,</span> <span class="s2">"interface"</span><span class="p">,</span> <span class="s2">"surface"</span><span class="p">,</span> <span class="s2">"beam"</span><span class="p">,</span> <span class="s2">"shell"</span><span class="p">]</span>
+
+<div class="viewcode-block" id="apply_rainbow_color_map">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.apply_rainbow_color_map">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">apply_rainbow_color_map</span><span class="p">(</span><span class="n">mapper</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Apply a rainbow color map to a VTK mapper.</span>
+<span class="sd">    </span>
+<span class="sd">    Creates and applies a rainbow-style lookup table that maps scalar values</span>
+<span class="sd">    from blue to red (hue range 0.0 to 0.8).</span>
+<span class="sd">    </span>
+<span class="sd">    Args:</span>
+<span class="sd">        mapper: VTK mapper object to which the color map will be applied.</span>
+<span class="sd">        </span>
+<span class="sd">    Returns:</span>
+<span class="sd">        None</span>
+<span class="sd">        </span>
+<span class="sd">    Examples:</span>
+<span class="sd">        &gt;&gt;&gt; mapper = vtk.vtkDataSetMapper()</span>
+<span class="sd">        &gt;&gt;&gt; mapper.SetInputData(grid)</span>
+<span class="sd">        &gt;&gt;&gt; apply_rainbow_color_map(mapper)</span>
+<span class="sd">    """</span>
+    <span class="n">rng</span> <span class="o">=</span> <span class="n">mapper</span><span class="o">.</span><span class="n">GetScalarRange</span><span class="p">()</span>
+
+    <span class="n">lookup_table</span> <span class="o">=</span> <span class="n">vtk</span><span class="o">.</span><span class="n">vtkLookupTable</span><span class="p">()</span>
+    <span class="n">lookup_table</span><span class="o">.</span><span class="n">SetNumberOfTableValues</span><span class="p">(</span><span class="mi">256</span><span class="p">)</span>
+    <span class="n">lookup_table</span><span class="o">.</span><span class="n">Build</span><span class="p">()</span>
+    <span class="n">lookup_table</span><span class="o">.</span><span class="n">SetTableRange</span><span class="p">(</span><span class="n">rng</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span><span class="n">rng</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span>  <span class="c1"># Set the range of data values</span>
+    <span class="n">lookup_table</span><span class="o">.</span><span class="n">SetHueRange</span><span class="p">(</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">0.8</span><span class="p">)</span>  <span class="c1"># Map color hue from blue to red</span>
+    <span class="n">mapper</span><span class="o">.</span><span class="n">SetLookupTable</span><span class="p">(</span><span class="n">lookup_table</span><span class="p">)</span></div>
+
+ 
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+   
+<div class="viewcode-block" id="versionCheck">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.versionCheck">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">versionCheck</span><span class="p">(</span> <span class="n">f</span> <span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Check if the file is a valid oscar HDF5 file.</span>
+<span class="sd">    </span>
+<span class="sd">    Verifies that the file format is 'RNDF' and the version is at least 1.0.</span>
+<span class="sd">    </span>
+<span class="sd">    Args:</span>
+<span class="sd">        f: HDF5 file object to check.</span>
+<span class="sd">        </span>
+<span class="sd">    Returns:</span>
+<span class="sd">        None</span>
+<span class="sd">        </span>
+<span class="sd">    Raises:</span>
+<span class="sd">        RuntimeError: If the file format is not 'RNDF' or version is less than 1.0.</span>
+<span class="sd">        </span>
+<span class="sd">    Examples:</span>
+<span class="sd">        &gt;&gt;&gt; import h5py</span>
+<span class="sd">        &gt;&gt;&gt; f = h5py.File('simulation.h5', 'r')</span>
+<span class="sd">        &gt;&gt;&gt; versionCheck(f)</span>
+<span class="sd">    """</span>
+  
+    <span class="k">if</span> <span class="n">f</span><span class="o">.</span><span class="n">attrs</span><span class="p">[</span><span class="s1">'fileFormat'</span><span class="p">]</span> <span class="o">!=</span> <span class="s1">'RNDF'</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="s2">"Error"</span><span class="p">)</span>
+        <span class="k">raise</span> <span class="ne">RuntimeError</span>
+  
+    <span class="k">if</span> <span class="n">f</span><span class="o">.</span><span class="n">attrs</span><span class="p">[</span><span class="s1">'version'</span><span class="p">]</span> <span class="o">&lt;</span> <span class="mf">1.0</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="s2">"Error2"</span><span class="p">)</span>
+        <span class="k">raise</span> <span class="ne">RuntimeError</span></div>
+
+    
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  convertToVTU</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<div class="viewcode-block" id="convertToVTU">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.convertToVTU">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">convertToVTU</span><span class="p">(</span> <span class="n">fileName</span> <span class="p">,</span> <span class="n">cycles</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span> <span class="p">,</span> <span class="n">elemGroup</span> <span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s1">'all'</span> <span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Convert an oscar HDF5 file to VTU format.</span>
+<span class="sd">    </span>
+<span class="sd">    Converts the specified oscar .h5 file to VTU (VTK Unstructured Grid) format.</span>
+<span class="sd">    The VTU files are written to disk with the pattern fileName_t&lt;cycle&gt;.vtu and</span>
+<span class="sd">    a PVD file is created for visualization.</span>
+<span class="sd">    </span>
+<span class="sd">    Args:</span>
+<span class="sd">        fileName (str): The name of the h5 file (with or without .h5 extension).</span>
+<span class="sd">        cycles (int or list, optional): List or integer of cycle numbers to convert.</span>
+<span class="sd">            If -1 (default), all cycles are converted.</span>
+<span class="sd">        elemGroup (str, optional): Name of the element group to export. If 'all'</span>
+<span class="sd">            (default), all elements are exported. The VTU output always contains</span>
+<span class="sd">            the full node set; this option only filters the exported cells.</span>
+<span class="sd">                     </span>
+<span class="sd">    Returns:</span>
+<span class="sd">        None</span>
+<span class="sd">        </span>
+<span class="sd">    Examples:</span>
+<span class="sd">        &gt;&gt;&gt; # Convert all cycles</span>
+<span class="sd">        &gt;&gt;&gt; convertToVTU('simulation.h5')</span>
+<span class="sd">        </span>
+<span class="sd">        &gt;&gt;&gt; # Convert specific cycles</span>
+<span class="sd">        &gt;&gt;&gt; convertToVTU('simulation.h5', cycles=[1, 5, 10])</span>
+
+<span class="sd">        &gt;&gt;&gt; # Convert only elements in a specific group</span>
+<span class="sd">        &gt;&gt;&gt; convertToVTU('simulation.h5', elemGroup='boundary')</span>
+<span class="sd">        </span>
+<span class="sd">        &gt;&gt;&gt; # Convert single cycle</span>
+<span class="sd">        &gt;&gt;&gt; convertToVTU('simulation', cycles=3)</span>
+<span class="sd">    """</span>
+    
+    <span class="n">oscarFile</span> <span class="o">=</span> <span class="n">oscar</span><span class="p">(</span> <span class="n">fileName</span> <span class="p">)</span>
+
+    <span class="n">oscarFile</span><span class="o">.</span><span class="n">saveAsVTU</span><span class="p">(</span><span class="n">cycles</span><span class="o">=</span><span class="n">cycles</span><span class="p">,</span> <span class="n">elemGroup</span><span class="o">=</span><span class="n">elemGroup</span><span class="p">)</span></div>
+
+  
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  convertToDat</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">convertToDat</span><span class="p">(</span> <span class="n">fileName</span> <span class="p">,</span> <span class="n">cycles</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span> <span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Convert an oscar HDF5 file to Dawn DAT format.</span>
+<span class="sd">    </span>
+<span class="sd">    Converts the specified oscar .h5 file to Dawn DAT format.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        fileName (str): The name of the h5 file (with or without .h5 extension).</span>
+<span class="sd">        cycles (int or list, optional): Cycle number(s) to convert.</span>
+<span class="sd">            If -1 (default), the undeformed mesh is written to &lt;prefix&gt;.dat.</span>
+<span class="sd">            If an integer, the deformed mesh of that cycle is written to</span>
+<span class="sd">            &lt;prefix&gt;.dat. If a list, one file &lt;prefix&gt;_t&lt;cycle&gt;.dat is</span>
+<span class="sd">            written per cycle.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        None</span>
+
+<span class="sd">    Examples:</span>
+<span class="sd">        &gt;&gt;&gt; # Write the undeformed mesh</span>
+<span class="sd">        &gt;&gt;&gt; convertToDat('simulation.h5')</span>
+
+<span class="sd">        &gt;&gt;&gt; # Write the deformed mesh of cycle 10</span>
+<span class="sd">        &gt;&gt;&gt; convertToDat('simulation.h5', cycles=10)</span>
+
+<span class="sd">        &gt;&gt;&gt; # Write specific cycles to separate files</span>
+<span class="sd">        &gt;&gt;&gt; convertToDat('simulation', cycles=[1, 10, 20])</span>
+<span class="sd">    """</span>
+
+    <span class="n">oscarFile</span> <span class="o">=</span> <span class="n">oscar</span><span class="p">(</span> <span class="n">fileName</span> <span class="p">)</span>
+
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span> <span class="n">cycles</span> <span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">)</span> <span class="p">):</span>
+        <span class="n">oscarFile</span><span class="o">.</span><span class="n">saveAsDat</span><span class="p">(</span> <span class="n">cycle</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">cycles</span><span class="p">)</span> <span class="p">)</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="k">for</span> <span class="n">iCyc</span> <span class="ow">in</span> <span class="n">cycles</span><span class="p">:</span>
+            <span class="n">oscarFile</span><span class="o">.</span><span class="n">saveAsDat</span><span class="p">(</span> <span class="n">fileName</span> <span class="o">=</span> <span class="n">oscarFile</span><span class="o">.</span><span class="n">prefix</span> <span class="o">+</span> <span class="s2">"_t"</span> <span class="o">+</span> <span class="nb">str</span><span class="p">(</span><span class="n">iCyc</span><span class="p">)</span> <span class="o">+</span> <span class="s2">".dat"</span><span class="p">,</span>
+                                 <span class="n">cycle</span>    <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">iCyc</span><span class="p">)</span> <span class="p">)</span>
+  
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+    
+<div class="viewcode-block" id="writePVD">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.writePVD">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">writePVD</span><span class="p">(</span> <span class="n">prefix</span> <span class="p">,</span> <span class="n">cycles</span> <span class="p">,</span> <span class="n">nProc</span> <span class="o">=</span> <span class="mi">1</span> <span class="p">,</span> <span class="n">extension</span> <span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"vtu"</span> <span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Write a ParaView Data (PVD) file for a collection of VTU files.</span>
+<span class="sd">    </span>
+<span class="sd">    Creates a PVD file that references multiple VTU files for time series</span>
+<span class="sd">    visualization in ParaView. Supports both serial and parallel (multi-processor)</span>
+<span class="sd">    data files.</span>
+<span class="sd">    </span>
+<span class="sd">    Args:</span>
+<span class="sd">        prefix (str): Prefix for the PVD filename and referenced VTU files.</span>
+<span class="sd">        cycles (list): List of cycle (timestep) numbers to include.</span>
+<span class="sd">        nProc (int, optional): Number of processors. If &gt; 1, includes files from</span>
+<span class="sd">            multiple processors, each as its own part. Default is 1.</span>
+<span class="sd">        extension (str, optional): Extension of the referenced files, 'vtu'</span>
+<span class="sd">            (default) or 'pvtu'.</span>
+<span class="sd">            </span>
+<span class="sd">    Returns:</span>
+<span class="sd">        None</span>
+<span class="sd">        </span>
+<span class="sd">    Raises:</span>
+<span class="sd">        RuntimeError: If nProc &lt; 1.</span>
+<span class="sd">        </span>
+<span class="sd">    Examples:</span>
+<span class="sd">        &gt;&gt;&gt; # Serial simulation</span>
+<span class="sd">        &gt;&gt;&gt; writePVD('results', [1, 2, 3, 4, 5])</span>
+<span class="sd">        </span>
+<span class="sd">        &gt;&gt;&gt; # Parallel simulation with 4 processors</span>
+<span class="sd">        &gt;&gt;&gt; writePVD('parallel_results', [1, 2, 3], nProc=4)</span>
+<span class="sd">    """</span>
+    
+    <span class="k">if</span> <span class="n">nProc</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="s2">"writePVD: number of processros should by 1 or more."</span><span class="p">)</span>
+        <span class="k">raise</span> <span class="ne">RuntimeError</span>    
+    
+    <span class="c1"># The VTU files are written next to the PVD file. ParaView resolves the</span>
+    <span class="c1"># file names relative to the PVD file, so only the base names are stored.</span>
+
+    <span class="n">base</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">basename</span><span class="p">(</span> <span class="n">prefix</span> <span class="p">)</span>
+
+    <span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">prefix</span><span class="o">+</span><span class="s2">".pvd"</span><span class="p">,</span> <span class="s1">'w'</span><span class="p">)</span> <span class="k">as</span> <span class="n">pvdfile</span><span class="p">:</span>
+
+        <span class="n">pvdfile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"&lt;VTKFile byte_order='LittleEndian' "</span><span class="p">)</span>
+        <span class="n">pvdfile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"type='Collection' version='0.1'&gt;</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
+        <span class="n">pvdfile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"  &lt;Collection&gt;</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
+      
+        <span class="k">for</span> <span class="n">iCyc</span> <span class="ow">in</span> <span class="n">cycles</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">nProc</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
+                <span class="n">pvdfile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"    &lt;DataSet file='"</span><span class="o">+</span><span class="n">PVDfileName</span><span class="p">(</span> <span class="n">base</span> <span class="p">,</span> <span class="n">iCyc</span> <span class="p">,</span> <span class="n">extension</span><span class="o">=</span><span class="n">extension</span> <span class="p">)</span><span class="o">+</span><span class="s2">"' "</span><span class="p">)</span>
+                <span class="n">pvdfile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"groups='' part='0' timestep='"</span><span class="o">+</span><span class="nb">str</span><span class="p">(</span><span class="n">iCyc</span><span class="p">)</span><span class="o">+</span><span class="s2">"'/&gt;</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="k">for</span> <span class="n">iProc</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">nProc</span><span class="p">):</span>
+                    <span class="n">pvdfile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"    &lt;DataSet file='"</span> <span class="o">+</span> 
+                                    <span class="n">PVDfileName</span><span class="p">(</span> <span class="n">base</span> <span class="p">,</span> <span class="n">iCyc</span> <span class="p">,</span> <span class="n">iProc</span> <span class="p">,</span> <span class="n">extension</span> <span class="p">)</span><span class="o">+</span><span class="s2">"' "</span><span class="p">)</span>
+                    <span class="n">pvdfile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"groups='' part='"</span><span class="o">+</span><span class="nb">str</span><span class="p">(</span><span class="n">iProc</span><span class="p">)</span><span class="o">+</span><span class="s2">"' timestep='"</span><span class="o">+</span><span class="nb">str</span><span class="p">(</span><span class="n">iCyc</span><span class="p">)</span><span class="o">+</span><span class="s2">"'/&gt;</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
+                     
+        <span class="n">pvdfile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"  &lt;/Collection&gt;</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
+        <span class="n">pvdfile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"&lt;/VTKFile&gt;</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span></div>
+
+    
+    
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+
+<div class="viewcode-block" id="PVDfileName">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.PVDfileName">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">PVDfileName</span><span class="p">(</span> <span class="n">prefix</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">,</span> <span class="n">iCyc</span> <span class="p">:</span><span class="nb">int</span> <span class="p">,</span> <span class="n">iProc</span> <span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span> <span class="p">,</span> <span class="n">extension</span> <span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"vtu"</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Generate a VTU filename for use in PVD files.</span>
+<span class="sd">    </span>
+<span class="sd">    Creates a standardized filename for VTU files based on prefix, cycle number,</span>
+<span class="sd">    and optionally processor number.</span>
+<span class="sd">    </span>
+<span class="sd">    Args:</span>
+<span class="sd">        prefix (str): Filename prefix.</span>
+<span class="sd">        iCyc (int): Cycle (timestep) number.</span>
+<span class="sd">        iProc (int, optional): Processor number. If -1 (default), creates a</span>
+<span class="sd">            serial filename. Otherwise creates a parallel filename.</span>
+<span class="sd">        extension (str, optional): File extension, 'vtu' (default) or 'pvtu'.</span>
+<span class="sd">            </span>
+<span class="sd">    Returns:</span>
+<span class="sd">        str: Formatted VTU filename.</span>
+<span class="sd">        </span>
+<span class="sd">    Examples:</span>
+<span class="sd">        &gt;&gt;&gt; # Serial filename</span>
+<span class="sd">        &gt;&gt;&gt; PVDfileName('simulation', 5)</span>
+<span class="sd">        'simulation_t5.vtu'</span>
+<span class="sd">        </span>
+<span class="sd">        &gt;&gt;&gt; # Parallel filename for processor 2</span>
+<span class="sd">        &gt;&gt;&gt; PVDfileName('simulation', 5, iProc=2)</span>
+<span class="sd">        'simulation_p2_t5.vtu'</span>
+<span class="sd">    """</span>
+    
+    <span class="k">if</span> <span class="n">iProc</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">prefix</span> <span class="o">+</span> <span class="s2">"_t"</span> <span class="o">+</span> <span class="nb">str</span><span class="p">(</span><span class="n">iCyc</span><span class="p">)</span> <span class="o">+</span> <span class="s2">"."</span> <span class="o">+</span> <span class="n">extension</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">prefix</span> <span class="o">+</span> <span class="s2">"_p"</span> <span class="o">+</span> <span class="nb">str</span><span class="p">(</span><span class="n">iProc</span><span class="p">)</span> <span class="o">+</span> <span class="s2">"_t"</span> <span class="o">+</span> <span class="nb">str</span><span class="p">(</span><span class="n">iCyc</span><span class="p">)</span> <span class="o">+</span> <span class="s2">"."</span> <span class="o">+</span> <span class="n">extension</span></div>
+
+            
+            
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_selectsAll</span><span class="p">(</span> <span class="n">index</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""True if an index argument is the integer -1, meaning 'all'.</span>
+
+<span class="sd">    Lists and arrays of indices are never 'all', also when they hold -1.</span>
+<span class="sd">    """</span>
+
+    <span class="k">return</span> <span class="nb">isinstance</span><span class="p">(</span> <span class="n">index</span> <span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">)</span> <span class="p">)</span> <span class="ow">and</span> <span class="n">index</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">familySummary</span><span class="p">(</span> <span class="n">families</span> <span class="p">,</span> <span class="n">cellsPerElem</span> <span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Count the exported elements per family and the skipped elements.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        families (array): Family ID of each element.</span>
+<span class="sd">        cellsPerElem (array): Number of VTK cells created for each element.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        tuple: ``(elemCount, nSkipped)``.</span>
+<span class="sd">    """</span>
+
+    <span class="n">families</span>  <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="n">families</span> <span class="p">)</span>
+    <span class="n">exported</span>  <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="n">cellsPerElem</span> <span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span>
+    <span class="n">elemCount</span> <span class="o">=</span> <span class="p">[</span> <span class="nb">int</span><span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span> <span class="n">exported</span> <span class="o">&amp;</span> <span class="p">(</span> <span class="n">families</span> <span class="o">==</span> <span class="n">f</span> <span class="p">)</span> <span class="p">)</span> <span class="p">)</span>
+                  <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">familyNames</span><span class="p">))</span> <span class="p">]</span>
+
+    <span class="k">return</span> <span class="n">elemCount</span> <span class="p">,</span> <span class="nb">int</span><span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span> <span class="o">~</span><span class="n">exported</span> <span class="p">)</span> <span class="p">)</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">printSummary</span><span class="p">(</span> <span class="n">elemCount</span> <span class="p">,</span> <span class="n">nSkipped</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Print the element counts returned by :func:`familySummary`."""</span>
+
+    <span class="k">for</span> <span class="n">ec</span><span class="p">,</span><span class="n">name</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">elemCount</span><span class="p">,</span><span class="n">familyNames</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">ec</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Stored </span><span class="si">{</span><span class="n">ec</span><span class="si">:</span><span class="s2">d</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">name</span><span class="si">:</span><span class="s2">s</span><span class="si">}</span><span class="s2"> elements"</span><span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">nSkipped</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Skipped </span><span class="si">{</span><span class="n">nSkipped</span><span class="si">:</span><span class="s2">d</span><span class="si">}</span><span class="s2"> elements without a VTK representation"</span><span class="p">)</span>
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+
+<div class="viewcode-block" id="oscar">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar">[docs]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">oscar</span><span class="p">():</span>
+
+<span class="w">    </span><span class="sd">'''</span>
+<span class="sd">    A class to read and access data in the HDF file format. sdd</span>
+<span class="sd">            </span>
+<span class="sd">    Args: </span>
+<span class="sd">        </span>
+<span class="sd">        fileName(str): filename May be with or without the extension .h5</span>
+<span class="sd">        verbose(bool): verbose flag.            </span>
+<span class="sd">    '''</span>  
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">fileName</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">,</span> <span class="n">verbose</span> <span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span> <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Initialize an oscar object for reading HDF5 NDF files.</span>
+<span class="sd">        </span>
+<span class="sd">        Opens the specified HDF5 file and initializes data structures for</span>
+<span class="sd">        accessing mesh, nodes, elements, and simulation results.</span>
+<span class="sd">        </span>
+<span class="sd">        Args:</span>
+<span class="sd">            fileName (str): Path to the HDF5 file (with or without .h5 extension).</span>
+<span class="sd">            verbose (bool, optional): If True, prints informational messages.</span>
+<span class="sd">                Default is False.</span>
+<span class="sd">                </span>
+<span class="sd">        Raises:</span>
+<span class="sd">            RuntimeError: If the file version is less than 1.0.</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; # Open a file silently</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            </span>
+<span class="sd">            &gt;&gt;&gt; # Open with verbose output</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation', verbose=True)</span>
+<span class="sd">        """</span>
+            
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">fileName</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s1">'.h5'</span><span class="p">):</span>
+            <span class="n">fileName</span> <span class="o">+=</span> <span class="s1">'.h5'</span>
+      
+        <span class="n">tempPrefix</span> <span class="o">=</span> <span class="n">fileName</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s1">'.h5'</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">prefix</span> <span class="o">=</span> <span class="n">tempPrefix</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s1">'/'</span><span class="p">)[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">fileDir</span> <span class="o">=</span> <span class="n">fileName</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">prefix</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span>
+      
+        <span class="bp">self</span><span class="o">.</span><span class="n">f</span> <span class="o">=</span> <span class="n">h5py</span><span class="o">.</span><span class="n">File</span><span class="p">(</span> <span class="n">fileName</span><span class="p">,</span> <span class="s1">'r'</span><span class="p">)</span>
+    
+        <span class="bp">self</span><span class="o">.</span><span class="n">verbose</span> <span class="o">=</span> <span class="n">verbose</span>
+    
+        <span class="k">if</span> <span class="s1">'cycleCount'</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="o">.</span><span class="n">attrs</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>  
+            <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">verbose</span><span class="p">:</span>
+                <span class="nb">print</span><span class="p">(</span><span class="s2">"Single file with </span><span class="si">%d</span><span class="s2"> datasets (cycles)"</span>
+                       <span class="o">%</span><span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="o">.</span><span class="n">attrs</span><span class="p">[</span><span class="s1">'cycleCount'</span><span class="p">]</span> <span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">cycle</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">data</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="p">[</span><span class="s2">"cycle1"</span><span class="p">]</span>      
+        <span class="k">else</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">cycle</span> <span class="o">=</span> <span class="mi">1</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">data</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="p">[</span><span class="s2">"cycle1"</span><span class="p">]</span>
+      
+        <span class="k">if</span> <span class="s1">'version'</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="o">.</span><span class="n">attrs</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>
+            <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="o">.</span><span class="n">attrs</span><span class="p">[</span><span class="s1">'version'</span><span class="p">]</span> <span class="o">&lt;</span> <span class="mf">1.0</span><span class="p">:</span>
+                <span class="nb">print</span><span class="p">(</span><span class="s2">"Error2"</span><span class="p">)</span>
+                <span class="k">raise</span> <span class="ne">RuntimeError</span>  
+      
+        <span class="bp">self</span><span class="o">.</span><span class="n">cycleCount</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="o">.</span><span class="n">attrs</span><span class="p">[</span><span class="s1">'cycleCount'</span><span class="p">]</span>   
+        
+        <span class="k">if</span> <span class="s1">'elements'</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">connectivity</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="p">[</span><span class="s1">'elements'</span><span class="p">][</span><span class="s1">'connectivity'</span><span class="p">][:]</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">offsets</span>      <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="p">[</span><span class="s1">'elements'</span><span class="p">][</span><span class="s1">'offsets'</span><span class="p">][:]</span>
+
+            <span class="k">if</span> <span class="s1">'familyIDs'</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="p">[</span><span class="s1">'elements'</span><span class="p">]</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">familyIDs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="p">[</span><span class="s1">'elements'</span><span class="p">][</span><span class="s1">'familyIDs'</span><span class="p">][:]</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">familyIDs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">offsets</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">int</span><span class="p">)</span>
+                                
+        <span class="k">if</span> <span class="s1">'nodes'</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">coordinates</span>  <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="p">[</span><span class="s1">'nodes'</span><span class="p">][</span><span class="s1">'coordinates'</span><span class="p">]</span>                  
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<div class="viewcode-block" id="oscar.close">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.close">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">close</span><span class="p">(</span> <span class="bp">self</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Close the HDF5 file.</span>
+
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; with oscar('simulation.h5') as oscarFile:</span>
+<span class="sd">            ...     oscarFile.saveAsVTU()</span>
+<span class="sd">        """</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="o">.</span><span class="n">close</span><span class="p">()</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__enter__</span><span class="p">(</span> <span class="bp">self</span> <span class="p">):</span>
+        <span class="k">return</span> <span class="bp">self</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__exit__</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="o">*</span><span class="n">args</span> <span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+      
+    <span class="k">def</span><span class="w"> </span><span class="fm">__str__</span><span class="p">(</span> <span class="bp">self</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Return a string representation of the oscar object.</span>
+<span class="sd">        </span>
+<span class="sd">        Provides a summary of the file contents, specifically the number</span>
+<span class="sd">        of datasets (cycles) in the file.</span>
+<span class="sd">        </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            str: Description of the file contents.</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; print(oscarFile)</span>
+<span class="sd">            Single file with 10 datasets (cycles).</span>
+<span class="sd">        """</span>
+   
+        <span class="k">if</span> <span class="s1">'cycleCount'</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="o">.</span><span class="n">attrs</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>  
+            <span class="k">return</span> <span class="s2">"Single file with </span><span class="si">%d</span><span class="s2"> datasets (cycles)."</span> <span class="o">%</span><span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="o">.</span><span class="n">attrs</span><span class="p">[</span><span class="s1">'cycleCount'</span><span class="p">]</span>
+      
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+      
+<div class="viewcode-block" id="oscar.setCycle">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.setCycle">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">setCycle</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">iCyc</span> <span class="p">:</span> <span class="nb">int</span> <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Set the active cycle for data access.</span>
+<span class="sd">        </span>
+<span class="sd">        Changes the active cycle (timestep) from which data will be read.</span>
+<span class="sd">        Updates internal data structures to point to the specified cycle.</span>
+<span class="sd">        </span>
+<span class="sd">        Args:</span>
+<span class="sd">            iCyc (int): Cycle ID number to activate.</span>
+<span class="sd">            </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            None</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile.setCycle(5)</span>
+<span class="sd">            &gt;&gt;&gt; # Now all data access is from cycle 5</span>
+<span class="sd">        """</span>
+    
+        <span class="bp">self</span><span class="o">.</span><span class="n">cycle</span> <span class="o">=</span> <span class="n">iCyc</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">data</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="p">[</span><span class="s2">"cycle"</span><span class="o">+</span><span class="nb">str</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">cycle</span><span class="p">)]</span>
+        
+        <span class="k">if</span> <span class="s1">'elements'</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">connectivity</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s1">'elements'</span><span class="p">][</span><span class="s1">'connectivity'</span><span class="p">][:]</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">offsets</span>      <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s1">'elements'</span><span class="p">][</span><span class="s1">'offsets'</span><span class="p">][:]</span>
+
+            <span class="k">if</span> <span class="s1">'familyIDs'</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s1">'elements'</span><span class="p">]</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">familyIDs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s1">'elements'</span><span class="p">][</span><span class="s1">'familyIDs'</span><span class="p">][:]</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">familyIDs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">offsets</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">int</span><span class="p">)</span>
+                                    
+        <span class="k">if</span> <span class="s1">'nodes'</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">coordinates</span>  <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s1">'nodes'</span><span class="p">][</span><span class="s1">'coordinates'</span><span class="p">]</span>                  
+
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">verbose</span><span class="p">:</span>
+            <span class="nb">print</span><span class="p">(</span><span class="s2">"opened cycle </span><span class="si">%d</span><span class="s2">."</span> <span class="o">%</span><span class="bp">self</span><span class="o">.</span><span class="n">cycle</span><span class="p">)</span></div>
+
+    
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  getCoords</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+    
+<div class="viewcode-block" id="oscar.getCoords">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.getCoords">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getCoords</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">nodeID</span> <span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span> <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Get the coordinates of specified node(s).</span>
+<span class="sd">        </span>
+<span class="sd">        Retrieves spatial coordinates for one or more nodes.</span>
+<span class="sd">        </span>
+<span class="sd">        Args:</span>
+<span class="sd">            nodeID (int or list, optional): Node ID(s) according to internal numbering.</span>
+<span class="sd">                If -1 (default), returns coordinates of all nodes.</span>
+<span class="sd">                </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            numpy.ndarray: Node coordinates. Shape is (n_nodes, n_dimensions) for</span>
+<span class="sd">                multiple nodes or (n_dimensions,) for a single node.</span>
+<span class="sd">                </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; # Get all coordinates</span>
+<span class="sd">            &gt;&gt;&gt; all_coords = oscarFile.getCoords()</span>
+<span class="sd">            &gt;&gt;&gt; # Get single node coordinates</span>
+<span class="sd">            &gt;&gt;&gt; node_coord = oscarFile.getCoords(5)</span>
+<span class="sd">            &gt;&gt;&gt; # Get multiple nodes</span>
+<span class="sd">            &gt;&gt;&gt; nodes_coord = oscarFile.getCoords([0, 5, 10])</span>
+<span class="sd">        """</span>
+      
+        <span class="k">if</span> <span class="n">_selectsAll</span><span class="p">(</span> <span class="n">nodeID</span> <span class="p">):</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">coordinates</span><span class="p">[:]</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">coordinates</span><span class="p">[</span><span class="n">nodeID</span><span class="p">]</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  getCoords3</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+      
+<div class="viewcode-block" id="oscar.getCoords3">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.getCoords3">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getCoords3</span><span class="p">(</span> <span class="bp">self</span> <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Get node coordinates in 3D format.</span>
+<span class="sd">        </span>
+<span class="sd">        Returns the coordinates always in 3D format, padding with zeros if</span>
+<span class="sd">        the problem is 2D (rank equals 2).</span>
+<span class="sd">        </span>
+<span class="sd">        Args:</span>
+<span class="sd">            None</span>
+<span class="sd">            </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            numpy.ndarray: Node coordinates with shape (n_nodes, 3).</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; # For 2D problems, z-coordinate will be padded with zeros</span>
+<span class="sd">            &gt;&gt;&gt; coords_3d = oscarFile.getCoords3()</span>
+<span class="sd">            &gt;&gt;&gt; print(coords_3d.shape)  # (n_nodes, 3)</span>
+<span class="sd">        """</span>
+              
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">coordinates</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">==</span> <span class="mi">2</span><span class="p">:</span>
+            <span class="n">data</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">shape</span><span class="o">=</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">coordinates</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span><span class="mi">3</span><span class="p">))</span>
+            <span class="n">data</span><span class="p">[:,:</span><span class="mi">2</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">coordinates</span>
+            <span class="k">return</span> <span class="n">data</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">coordinates</span><span class="p">[:]</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  getCycle</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+      
+<div class="viewcode-block" id="oscar.getCycle">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.getCycle">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getCycle</span><span class="p">(</span> <span class="bp">self</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Get the current active cycle number.</span>
+<span class="sd">        </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            int: The currently active cycle ID.</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile.setCycle(3)</span>
+<span class="sd">            &gt;&gt;&gt; current = oscarFile.getCycle()</span>
+<span class="sd">            &gt;&gt;&gt; print(current)  # 3</span>
+<span class="sd">        """</span>
+    
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">cycle</span>  </div>
+
+      
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  getElemNodes</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+      
+<div class="viewcode-block" id="oscar.getElemNodes">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.getElemNodes">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getElemNodes</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">elemID</span> <span class="p">:</span> <span class="nb">int</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Get the node connectivity for a specified element.</span>
+<span class="sd">        </span>
+<span class="sd">        Args:</span>
+<span class="sd">            elemID (int): Element ID number.</span>
+<span class="sd">            </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            list: List of node IDs that form the element.</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; nodes = oscarFile.getElemNodes(10)</span>
+<span class="sd">            &gt;&gt;&gt; print(nodes)  # [23, 45, 67, 89] for a quad element</span>
+<span class="sd">        """</span>
+   
+        <span class="k">if</span> <span class="n">elemID</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="n">start</span> <span class="o">=</span> <span class="mi">0</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">start</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">offsets</span><span class="p">[</span><span class="n">elemID</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span>
+
+        <span class="n">end</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">offsets</span><span class="p">[</span><span class="n">elemID</span><span class="p">]</span>
+
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">connectivity</span><span class="p">[</span><span class="n">start</span><span class="p">:</span><span class="n">end</span><span class="p">]</span>           </div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  getElemNodeCount</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<div class="viewcode-block" id="oscar.getElemNodeCount">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.getElemNodeCount">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getElemNodeCount</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">elemID</span> <span class="p">:</span> <span class="nb">int</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Get the number of nodes in a specified element.</span>
+<span class="sd">        </span>
+<span class="sd">        Args:</span>
+<span class="sd">            elemID (int): Element ID number.</span>
+<span class="sd">            </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            int: Number of nodes in the element.</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; n_nodes = oscarFile.getElemNodeCount(10)</span>
+<span class="sd">            &gt;&gt;&gt; print(n_nodes)  # 4 for quad, 8 for hex, etc.</span>
+<span class="sd">        """</span>
+    
+        <span class="k">if</span> <span class="n">elemID</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">offsets</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+        
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">offsets</span><span class="p">[</span><span class="n">elemID</span><span class="p">]</span> <span class="o">-</span> <span class="bp">self</span><span class="o">.</span><span class="n">offsets</span><span class="p">[</span><span class="n">elemID</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  getElemGroupNames</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+    
+<div class="viewcode-block" id="oscar.getElemGroupNames">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.getElemGroupNames">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getElemGroupNames</span><span class="p">(</span> <span class="bp">self</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Get the names of all element groups in the dataset.</span>
+<span class="sd">        </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            list: List of element group names as strings.</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; groups = oscarFile.getElemGroupNames()</span>
+<span class="sd">            &gt;&gt;&gt; print(groups)  # ['domain', 'boundary', 'interface']</span>
+<span class="sd">        """</span>
+        
+        <span class="k">if</span> <span class="s1">'elementGroups'</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>    
+            <span class="k">return</span> <span class="nb">list</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s1">'elementGroups'</span><span class="p">]</span><span class="o">.</span><span class="n">keys</span><span class="p">())</span>
+        <span class="k">elif</span> <span class="s1">'elementGroups'</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>
+            <span class="k">return</span> <span class="nb">list</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="p">[</span><span class="s1">'elementGroups'</span><span class="p">]</span><span class="o">.</span><span class="n">keys</span><span class="p">())</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="k">return</span> <span class="p">[]</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  getElemGroup</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+    
+<div class="viewcode-block" id="oscar.getElemGroup">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.getElemGroup">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getElemGroup</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">name</span> <span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"all"</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">int</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Get element IDs belonging to a specified element group.</span>
+<span class="sd">        </span>
+<span class="sd">        Args:</span>
+<span class="sd">            name (str, optional): Name of the element group. If "all" (default),</span>
+<span class="sd">                returns all element IDs in the dataset.</span>
+<span class="sd">                </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            list[int]: List of element IDs in the group. Returns an empty list if</span>
+<span class="sd">                the requested group does not exist.</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; # Get all elements</span>
+<span class="sd">            &gt;&gt;&gt; all_elems = oscarFile.getElemGroup()</span>
+<span class="sd">            &gt;&gt;&gt; # Get specific group</span>
+<span class="sd">            &gt;&gt;&gt; boundary_elems = oscarFile.getElemGroup('boundary')</span>
+<span class="sd">            &gt;&gt;&gt; # Missing groups return an empty list</span>
+<span class="sd">            &gt;&gt;&gt; missing = oscarFile.getElemGroup('does-not-exist')</span>
+<span class="sd">            &gt;&gt;&gt; print(missing)</span>
+<span class="sd">            []</span>
+<span class="sd">        """</span>
+
+        <span class="k">if</span> <span class="n">name</span> <span class="o">==</span> <span class="s2">"all"</span><span class="p">:</span>
+            <span class="k">return</span> <span class="nb">list</span><span class="p">(</span><span class="nb">range</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">elemCount</span><span class="p">(</span><span class="s2">"all"</span><span class="p">)))</span>
+
+        <span class="k">if</span> <span class="s1">'elementGroups'</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="o">.</span><span class="n">keys</span><span class="p">()</span> <span class="ow">and</span> <span class="n">name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s1">'elementGroups'</span><span class="p">]</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s1">'elementGroups'</span><span class="p">][</span><span class="n">name</span><span class="p">][:]</span>
+
+        <span class="k">if</span> <span class="s1">'elementGroups'</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="o">.</span><span class="n">keys</span><span class="p">()</span> <span class="ow">and</span> <span class="n">name</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="p">[</span><span class="s1">'elementGroups'</span><span class="p">]</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="p">[</span><span class="s1">'elementGroups'</span><span class="p">][</span><span class="n">name</span><span class="p">][:]</span>
+
+        <span class="k">return</span> <span class="p">[]</span></div>
+
+    
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  elemCount</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+            
+<div class="viewcode-block" id="oscar.elemCount">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.elemCount">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">elemCount</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">elemGroup</span> <span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"all"</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Get the number of elements in the dataset or a specific group.</span>
+<span class="sd">        </span>
+<span class="sd">        Args:</span>
+<span class="sd">            elemGroup (str, optional): Name of an element group. If "all" (default),</span>
+<span class="sd">                returns the total number of elements in the dataset.</span>
+<span class="sd">                </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            int: Number of elements in the dataset or group.</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; total = oscarFile.elemCount()</span>
+<span class="sd">            &gt;&gt;&gt; print(f"Total elements: {total}")</span>
+<span class="sd">            &gt;&gt;&gt; boundary_count = oscarFile.elemCount('boundary')</span>
+<span class="sd">        """</span>
+    
+        <span class="k">if</span> <span class="n">elemGroup</span> <span class="o">==</span> <span class="s1">'all'</span><span class="p">:</span>
+            <span class="k">return</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">offsets</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="k">return</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">getElemGroup</span><span class="p">(</span><span class="n">elemGroup</span><span class="p">))</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+      
+<div class="viewcode-block" id="oscar.getElemIndex">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.getElemIndex">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getElemIndex</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">elemID</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">int</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Get the internal index for a specified element ID.</span>
+<span class="sd">        </span>
+<span class="sd">        Converts an element ID to its internal storage index in the HDF5 file.</span>
+<span class="sd">        </span>
+<span class="sd">        Args:</span>
+<span class="sd">            elemID (int or list): Element ID or list of element IDs.</span>
+<span class="sd">            </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            list[int]: Internal index or indices of the element(s).</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; index = oscarFile.getElemIndex(100)</span>
+<span class="sd">            &gt;&gt;&gt; print(index)  # Internal index for element 100</span>
+<span class="sd">        """</span>
+    
+        <span class="k">if</span> <span class="s1">'elements'</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>    
+            <span class="n">grp</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="p">[</span><span class="s1">'elements'</span><span class="p">]</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">grp</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s1">'elements'</span><span class="p">]</span>
+            
+        <span class="k">return</span> <span class="nb">list</span><span class="p">(</span><span class="n">grp</span><span class="p">[</span><span class="s1">'elementIDs'</span><span class="p">])</span><span class="o">.</span><span class="n">index</span><span class="p">(</span><span class="n">elemID</span><span class="p">)</span>      </div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<div class="viewcode-block" id="oscar.getElemIDs">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.getElemIDs">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getElemIDs</span><span class="p">(</span> <span class="bp">self</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">int</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Get all element IDs in the dataset.</span>
+<span class="sd">        </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            list[int]: Array of all element IDs.</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; elem_ids = oscarFile.getElemIDs()</span>
+<span class="sd">            &gt;&gt;&gt; print(f"First 5 elements: {elem_ids[:5]}")</span>
+<span class="sd">        """</span>
+ 
+        <span class="k">if</span> <span class="s1">'elements'</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>        
+            <span class="n">grp</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="p">[</span><span class="s1">'elements'</span><span class="p">]</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">grp</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s1">'elements'</span><span class="p">]</span>
+                        
+        <span class="k">return</span> <span class="n">grp</span><span class="p">[</span><span class="s1">'elementIDs'</span><span class="p">][:]</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<div class="viewcode-block" id="oscar.nodeCount">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.nodeCount">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">nodeCount</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">nodeGroup</span> <span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s1">'all'</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Get the number of nodes in the dataset or a specific group.</span>
+<span class="sd">        </span>
+<span class="sd">        Args:</span>
+<span class="sd">            nodeGroup (str, optional): Node group name. If 'all' (default),</span>
+<span class="sd">                returns the total number of nodes in the dataset.</span>
+<span class="sd">                </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            int: Number of nodes in the dataset or group.</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; total_nodes = oscarFile.nodeCount()</span>
+<span class="sd">            &gt;&gt;&gt; print(f"Total nodes: {total_nodes}")</span>
+<span class="sd">            &gt;&gt;&gt; fixed_nodes = oscarFile.nodeCount('fixed')</span>
+<span class="sd">        """</span>
+    
+        <span class="k">if</span> <span class="n">nodeGroup</span> <span class="o">==</span> <span class="s1">'all'</span><span class="p">:</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">coordinates</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="k">return</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">getNodeGroup</span><span class="p">(</span><span class="n">nodeGroup</span><span class="p">))</span></div>
+
+            
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+      
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+      
+<div class="viewcode-block" id="oscar.getNodeIndex">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.getNodeIndex">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getNodeIndex</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">nodeID</span> <span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Get the internal index for a specified node ID.</span>
+<span class="sd">        </span>
+<span class="sd">        Converts a node ID to its internal storage index in the HDF5 file.</span>
+<span class="sd">        </span>
+<span class="sd">        Args:</span>
+<span class="sd">            nodeID (int or list): The node ID. Can be an integer or a list.</span>
+<span class="sd">            </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            int: Internal index of the node.</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; index = oscarFile.getNodeIndex(250)</span>
+<span class="sd">            &gt;&gt;&gt; print(index)  # Internal index for node 250</span>
+<span class="sd">        """</span>
+
+        <span class="k">if</span> <span class="s1">'nodes'</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>                           
+            <span class="n">grp</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="p">[</span><span class="s1">'nodes'</span><span class="p">]</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">grp</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s1">'nodes'</span><span class="p">]</span> 
+                                   
+        <span class="k">return</span> <span class="nb">list</span><span class="p">(</span><span class="n">grp</span><span class="p">[</span><span class="s1">'nodeIDs'</span><span class="p">])</span><span class="o">.</span><span class="n">index</span><span class="p">(</span><span class="n">nodeID</span><span class="p">)</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+    
+<div class="viewcode-block" id="oscar.getNodeIDs">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.getNodeIDs">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getNodeIDs</span><span class="p">(</span> <span class="bp">self</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">int</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Get all node IDs in the dataset.</span>
+<span class="sd">        </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            list[int]: Array of all node IDs.</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; node_ids = oscarFile.getNodeIDs()</span>
+<span class="sd">            &gt;&gt;&gt; print(f"First 10 nodes: {node_ids[:10]}")</span>
+<span class="sd">        """</span>
+
+        <span class="k">if</span> <span class="s1">'nodes'</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>                           
+            <span class="n">grp</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="p">[</span><span class="s1">'nodes'</span><span class="p">]</span>                
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">grp</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s1">'nodes'</span><span class="p">]</span>
+            
+        <span class="k">return</span> <span class="n">grp</span><span class="p">[</span><span class="s1">'nodeIDs'</span><span class="p">][:]</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+      
+<div class="viewcode-block" id="oscar.getNodeGroupNames">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.getNodeGroupNames">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getNodeGroupNames</span><span class="p">(</span> <span class="bp">self</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Get the names of all node groups in the dataset.</span>
+<span class="sd">        </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            list[str]: List of node group names.</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; groups = oscarFile.getNodeGroupNames()</span>
+<span class="sd">            &gt;&gt;&gt; print(groups)  # ['fixed', 'loaded', 'free']</span>
+<span class="sd">        """</span>
+    
+        <span class="n">grp</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_nodeGroups</span><span class="p">()</span>
+
+        <span class="k">return</span> <span class="p">[]</span> <span class="k">if</span> <span class="n">grp</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="nb">list</span><span class="p">(</span><span class="n">grp</span><span class="o">.</span><span class="n">keys</span><span class="p">())</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+    
+<div class="viewcode-block" id="oscar.getNodeGroup">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.getNodeGroup">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getNodeGroup</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">name</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">int</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Get node IDs belonging to a specified node group.</span>
+<span class="sd">        </span>
+<span class="sd">        Args:</span>
+<span class="sd">            name (str): Name of the node group.</span>
+<span class="sd">            </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            list[int]: Array of node IDs in the group.</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; fixed_nodes = oscarFile.getNodeGroup('fixed')</span>
+<span class="sd">            &gt;&gt;&gt; print(f"Fixed nodes: {fixed_nodes}")</span>
+<span class="sd">        """</span>
+
+        <span class="n">grp</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_nodeGroups</span><span class="p">()</span>
+
+        <span class="k">if</span> <span class="n">grp</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">KeyError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"No node groups in this file (asked for '</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">')."</span><span class="p">)</span>
+            
+        <span class="k">return</span> <span class="n">grp</span><span class="p">[</span><span class="n">name</span><span class="p">][:]</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_nodeGroups</span><span class="p">(</span> <span class="bp">self</span> <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Return the nodeGroups HDF5 group of the active cycle, the file</span>
+<span class="sd">        level one, or None."""</span>
+
+        <span class="k">if</span> <span class="s1">'nodeGroups'</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s1">'nodeGroups'</span><span class="p">]</span>
+        <span class="k">if</span> <span class="s1">'nodeGroups'</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">f</span><span class="p">[</span><span class="s1">'nodeGroups'</span><span class="p">]</span>
+        <span class="k">return</span> <span class="kc">None</span>
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+                         
+<div class="viewcode-block" id="oscar.rank">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.rank">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">rank</span><span class="p">(</span> <span class="bp">self</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Get the spatial dimension of the problem.</span>
+<span class="sd">        </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            int: Number of spatial dimensions (2 for 2D, 3 for 3D).</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; dim = oscarFile.rank()</span>
+<span class="sd">            &gt;&gt;&gt; print(f"Problem dimension: {dim}D")</span>
+<span class="sd">        """</span>
+  
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">coordinates</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>    </div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<div class="viewcode-block" id="oscar.nodeDataSets">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.nodeDataSets">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">nodeDataSets</span><span class="p">(</span> <span class="bp">self</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Get the names of all available node data fields.</span>
+<span class="sd">        </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            list[str]: List of node data field names (e.g., 'displacements', 'S22').</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile.setCycle(5)</span>
+<span class="sd">            &gt;&gt;&gt; datasets = oscarFile.nodeDataSets()</span>
+<span class="sd">            &gt;&gt;&gt; print(datasets)  # ['displacements', 'S11', 'S22', 'S12']</span>
+<span class="sd">        """</span>
+    
+        <span class="n">grp</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s1">'nodeData'</span><span class="p">]</span>
+        <span class="k">return</span> <span class="nb">list</span><span class="p">(</span><span class="n">grp</span><span class="o">.</span><span class="n">keys</span><span class="p">())</span></div>
+
+    
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+    
+<div class="viewcode-block" id="oscar.elemDataSets">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.elemDataSets">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">elemDataSets</span><span class="p">(</span> <span class="bp">self</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Get the names of all available element data fields.</span>
+<span class="sd">        </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            list[str]: List of element data field names, or empty list if none exist.</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile.setCycle(3)</span>
+<span class="sd">            &gt;&gt;&gt; datasets = oscarFile.elemDataSets()</span>
+<span class="sd">            &gt;&gt;&gt; print(datasets)  # ['stress', 'strain', 'damage']</span>
+<span class="sd">        """</span>
+    
+        <span class="k">if</span> <span class="s1">'elementData'</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="o">.</span><span class="n">keys</span><span class="p">():</span>
+            <span class="n">grp</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s1">'elementData'</span><span class="p">]</span>
+            <span class="k">return</span> <span class="nb">list</span><span class="p">(</span><span class="n">grp</span><span class="o">.</span><span class="n">keys</span><span class="p">())</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="k">return</span> <span class="p">[]</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+      
+<div class="viewcode-block" id="oscar.getDisplacements">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.getDisplacements">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getDisplacements</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">nodeID</span> <span class="p">:</span> <span class="nb">int</span> <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Get displacement values for specified node(s).</span>
+<span class="sd">        </span>
+<span class="sd">        Convenience method that calls getNodeData with label='displacements'.</span>
+<span class="sd">        </span>
+<span class="sd">        Args:</span>
+<span class="sd">            nodeID (int or list): Node number(s). Can be an integer, list, or -1</span>
+<span class="sd">                for all nodes.</span>
+<span class="sd">                </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            numpy.ndarray: Displacement values.</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile.setCycle(10)</span>
+<span class="sd">            &gt;&gt;&gt; # Get all displacements</span>
+<span class="sd">            &gt;&gt;&gt; all_disp = oscarFile.getDisplacements(-1)</span>
+<span class="sd">            &gt;&gt;&gt; # Get single node displacement</span>
+<span class="sd">            &gt;&gt;&gt; node_disp = oscarFile.getDisplacements(5)</span>
+<span class="sd">            &gt;&gt;&gt; print(node_disp)  # [0.001, -0.002]</span>
+<span class="sd">        """</span>       
+    
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">getNodeData</span><span class="p">(</span> <span class="s1">'displacements'</span> <span class="p">,</span> <span class="n">nodeID</span> <span class="p">)</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+    
+<div class="viewcode-block" id="oscar.getNodeData">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.getNodeData">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getNodeData</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">label</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">,</span> <span class="n">nodeID</span> <span class="p">:</span> <span class="nb">int</span> <span class="o">=-</span><span class="mi">1</span> <span class="p">)</span> <span class="o">-&gt;</span><span class="nb">list</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Get data values for specified node(s) from a named dataset.</span>
+<span class="sd">        </span>
+<span class="sd">        Args:</span>
+<span class="sd">            label (str): Name of the node dataset (e.g., 'displacements', 'S22').</span>
+<span class="sd">            nodeID (int or list, optional): Node number(s). Can be an integer,</span>
+<span class="sd">                list, or -1 (default) for all nodes.</span>
+<span class="sd">                </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            numpy.ndarray: Data values. For scalar data, shape is (n_nodes,) or scalar.</span>
+<span class="sd">                For vector data, shape is (n_nodes, n_components) or (n_components,).</span>
+<span class="sd">                </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile.setCycle(5)</span>
+<span class="sd">            &gt;&gt;&gt; # Get stress S22 for all nodes</span>
+<span class="sd">            &gt;&gt;&gt; stress = oscarFile.getNodeData('S22')</span>
+<span class="sd">            &gt;&gt;&gt; # Get displacement for specific nodes</span>
+<span class="sd">            &gt;&gt;&gt; disp = oscarFile.getNodeData('displacements', [0, 10, 20])</span>
+<span class="sd">        """</span>
+    
+        <span class="n">grp</span>  <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s1">'nodeData'</span><span class="p">]</span>
+        <span class="n">dset</span> <span class="o">=</span> <span class="n">grp</span><span class="p">[</span><span class="n">label</span><span class="p">]</span>
+    
+        <span class="k">if</span> <span class="n">_selectsAll</span><span class="p">(</span> <span class="n">nodeID</span> <span class="p">):</span>
+          <span class="k">return</span> <span class="n">dset</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">dset</span><span class="o">.</span><span class="n">ndim</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
+                <span class="k">return</span> <span class="n">dset</span><span class="p">[</span><span class="n">nodeID</span><span class="p">]</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="k">return</span> <span class="n">dset</span><span class="p">[</span><span class="n">nodeID</span><span class="p">,:]</span></div>
+
+         
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------      </span>
+
+<div class="viewcode-block" id="oscar.getElemData">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.getElemData">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getElemData</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">label</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">,</span> <span class="n">elemID</span> <span class="p">:</span> <span class="nb">int</span><span class="o">=-</span><span class="mi">1</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Get data values for specified element(s) from a named dataset.</span>
+<span class="sd">        </span>
+<span class="sd">        Args:</span>
+<span class="sd">            label (str): Name of the element dataset.</span>
+<span class="sd">            elemID (int or list, optional): Element number(s). Can be an integer,</span>
+<span class="sd">                list, or -1 (default) for all elements.</span>
+<span class="sd">                </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            numpy.ndarray: Data values. For scalar data, shape is (n_elements,) or scalar.</span>
+<span class="sd">                For vector data, shape is (n_elements, n_components) or (n_components,).</span>
+<span class="sd">                </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile.setCycle(3)</span>
+<span class="sd">            &gt;&gt;&gt; # Get strain for all elements</span>
+<span class="sd">            &gt;&gt;&gt; strain = oscarFile.getElemData('strain')</span>
+<span class="sd">            &gt;&gt;&gt; # Get damage for specific element</span>
+<span class="sd">            &gt;&gt;&gt; damage = oscarFile.getElemData('damage', 25)</span>
+<span class="sd">        """</span>
+    
+        <span class="n">grp</span>  <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s1">'elementData'</span><span class="p">]</span>
+        <span class="n">dset</span> <span class="o">=</span> <span class="n">grp</span><span class="p">[</span><span class="n">label</span><span class="p">]</span>
+    
+        <span class="k">if</span> <span class="n">_selectsAll</span><span class="p">(</span> <span class="n">elemID</span> <span class="p">):</span>
+            <span class="k">return</span> <span class="n">dset</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">dset</span><span class="o">.</span><span class="n">ndim</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
+                <span class="k">return</span> <span class="n">dset</span><span class="p">[</span><span class="n">elemID</span><span class="p">]</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="k">return</span> <span class="n">dset</span><span class="p">[</span><span class="n">elemID</span><span class="p">,:]</span>   </div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------      </span>
+
+<div class="viewcode-block" id="oscar.getMacroFieldData">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.getMacroFieldData">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getMacroFieldData</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">label</span> <span class="p">:</span><span class="nb">str</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Get macroscopic field data for a specified label.</span>
+<span class="sd">        </span>
+<span class="sd">        Args:</span>
+<span class="sd">            label (str): Name of the macrofield dataset.</span>
+<span class="sd">            </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            numpy.ndarray: Macrofield data values.</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile.setCycle(5)</span>
+<span class="sd">            &gt;&gt;&gt; macro_stress = oscarFile.getMacroFieldData('stress')</span>
+<span class="sd">            &gt;&gt;&gt; print(macro_stress)</span>
+<span class="sd">        """</span>
+    
+        <span class="n">grp</span>  <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s1">'macrofield'</span><span class="p">]</span>
+        <span class="k">return</span> <span class="n">grp</span><span class="p">[</span><span class="n">label</span><span class="p">][:]</span></div>
+
+         
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+      
+<div class="viewcode-block" id="oscar.particleCount">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.particleCount">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">particleCount</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">particleGroup</span> <span class="p">:</span> <span class="nb">str</span>  <span class="o">=</span> <span class="s1">'all'</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Get the number of particles in the dataset or a specific group.</span>
+<span class="sd">        </span>
+<span class="sd">        Args:</span>
+<span class="sd">            particleGroup (str, optional): Particle group name. If 'all' (default),</span>
+<span class="sd">                returns the total number of particles.</span>
+<span class="sd">                </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            int: Number of particles in the dataset or group.</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile.setCycle(10)</span>
+<span class="sd">            &gt;&gt;&gt; total_particles = oscarFile.particleCount()</span>
+<span class="sd">            &gt;&gt;&gt; active_particles = oscarFile.particleCount('active')</span>
+<span class="sd">        """</span>
+    
+        <span class="k">if</span> <span class="n">particleGroup</span> <span class="o">==</span> <span class="s1">'all'</span><span class="p">:</span>
+            <span class="n">grp</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s1">'particles'</span><span class="p">]</span>
+            <span class="k">return</span> <span class="n">grp</span><span class="p">[</span><span class="s1">'position'</span><span class="p">]</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">grp</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s1">'particleGroups'</span><span class="p">]</span>
+            <span class="k">return</span> <span class="nb">len</span><span class="p">(</span><span class="n">grp</span><span class="p">[</span><span class="n">particleGroup</span><span class="p">])</span>        </div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+      
+<div class="viewcode-block" id="oscar.buildGrid">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.buildGrid">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">buildGrid</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">cycle</span> <span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="kc">None</span> <span class="p">,</span> <span class="n">elemGroup</span> <span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s1">'all'</span> <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Build a VTK unstructured grid of the mesh and data of one cycle.</span>
+
+<span class="sd">        The grid contains all nodes and node data, and the cells and cell data</span>
+<span class="sd">        of the elements in ``elemGroup``. It is built in memory and can be</span>
+<span class="sd">        written with :func:`oscar.VTKutils.writeGrid` or used directly in VTK</span>
+<span class="sd">        pipelines.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            cycle (int, optional): Cycle to use. If None (default), the active</span>
+<span class="sd">                cycle is used, or cycle 1 when no cycle has been activated.</span>
+<span class="sd">            elemGroup (str, optional): Name of the element group to include.</span>
+<span class="sd">                If 'all' (default), all elements are included.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            vtkUnstructuredGrid: The grid.</span>
+
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; grid = oscarFile.buildGrid(cycle=5)</span>
+<span class="sd">            &gt;&gt;&gt; print(grid.GetNumberOfCells())</span>
+<span class="sd">        """</span>
+
+        <span class="k">if</span> <span class="n">cycle</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">setCycle</span><span class="p">(</span> <span class="n">cycle</span> <span class="p">)</span>
+        <span class="k">elif</span> <span class="bp">self</span><span class="o">.</span><span class="n">cycle</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">setCycle</span><span class="p">(</span> <span class="mi">1</span> <span class="p">)</span>
+
+        <span class="n">grid</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_buildGrid</span><span class="p">(</span> <span class="bp">self</span><span class="o">.</span><span class="n">getElemGroup</span><span class="p">(</span> <span class="n">elemGroup</span> <span class="p">)</span> <span class="p">)</span>
+
+        <span class="k">return</span> <span class="n">grid</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_buildGrid</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">elemIDs</span> <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Build the grid of the active cycle for the given element indices.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            tuple: ``(grid, elemCount, nSkipped)``: the grid, the number of</span>
+<span class="sd">                exported elements per family and the number of elements</span>
+<span class="sd">                without a VTK representation.</span>
+<span class="sd">        """</span>
+
+        <span class="n">elemIDs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="n">elemIDs</span> <span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span> <span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">)</span>
+
+        <span class="n">nodeData</span> <span class="o">=</span> <span class="p">[</span> <span class="p">(</span> <span class="n">label</span> <span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_paddedNodeData</span><span class="p">(</span> <span class="n">label</span> <span class="p">)</span> <span class="p">)</span>
+                     <span class="k">for</span> <span class="n">label</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">nodeDataSets</span><span class="p">()</span> <span class="p">]</span>
+        <span class="n">nodeData</span> <span class="o">+=</span> <span class="nb">list</span><span class="p">(</span> <span class="bp">self</span><span class="o">.</span><span class="n">_extraNodeData</span><span class="p">()</span><span class="o">.</span><span class="n">items</span><span class="p">()</span> <span class="p">)</span>
+
+        <span class="n">elemData</span> <span class="o">=</span> <span class="p">[</span> <span class="p">(</span> <span class="n">label</span> <span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="bp">self</span><span class="o">.</span><span class="n">getElemData</span><span class="p">(</span> <span class="n">label</span> <span class="p">)</span> <span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float64</span> <span class="p">)[</span><span class="n">elemIDs</span><span class="p">]</span> <span class="p">)</span>
+                     <span class="k">for</span> <span class="n">label</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">elemDataSets</span><span class="p">()</span> <span class="p">]</span>
+        <span class="n">elemData</span> <span class="o">+=</span> <span class="nb">list</span><span class="p">(</span> <span class="bp">self</span><span class="o">.</span><span class="n">_extraElemData</span><span class="p">(</span> <span class="n">elemIDs</span> <span class="p">)</span><span class="o">.</span><span class="n">items</span><span class="p">()</span> <span class="p">)</span>
+
+        <span class="n">grid</span><span class="p">,</span> <span class="n">cellsPerElem</span> <span class="o">=</span> <span class="n">assembleGrid</span><span class="p">(</span> <span class="bp">self</span><span class="o">.</span><span class="n">getCoords3</span><span class="p">()</span> <span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">connectivity</span> <span class="p">,</span>
+                                           <span class="bp">self</span><span class="o">.</span><span class="n">offsets</span> <span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">familyIDs</span> <span class="p">,</span> <span class="n">elemIDs</span> <span class="p">,</span>
+                                           <span class="bp">self</span><span class="o">.</span><span class="n">rank</span><span class="p">()</span> <span class="p">,</span> <span class="n">nodeData</span> <span class="p">,</span> <span class="n">elemData</span> <span class="p">)</span>
+
+        <span class="n">elemCount</span><span class="p">,</span> <span class="n">nSkipped</span> <span class="o">=</span> <span class="n">familySummary</span><span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="bp">self</span><span class="o">.</span><span class="n">familyIDs</span> <span class="p">)[</span><span class="n">elemIDs</span><span class="p">]</span> <span class="p">,</span>
+                                             <span class="n">cellsPerElem</span> <span class="p">)</span>
+
+        <span class="k">return</span> <span class="n">grid</span> <span class="p">,</span> <span class="n">elemCount</span> <span class="p">,</span> <span class="n">nSkipped</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_paddedNodeData</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">label</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Node data as float64; 2D displacements are padded to 3D vectors."""</span>
+
+        <span class="n">data</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="bp">self</span><span class="o">.</span><span class="n">getNodeData</span><span class="p">(</span> <span class="n">label</span> <span class="p">)</span> <span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float64</span> <span class="p">)</span>
+
+        <span class="k">if</span> <span class="n">label</span> <span class="o">==</span> <span class="s2">"displacements"</span> <span class="ow">and</span> <span class="n">data</span><span class="o">.</span><span class="n">ndim</span> <span class="o">==</span> <span class="mi">2</span> <span class="ow">and</span> <span class="n">data</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">==</span> <span class="mi">2</span><span class="p">:</span>
+            <span class="n">data</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">hstack</span><span class="p">(</span> <span class="p">(</span> <span class="n">data</span> <span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span> <span class="p">(</span><span class="n">data</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span><span class="mi">1</span><span class="p">)</span> <span class="p">)</span> <span class="p">)</span> <span class="p">)</span>
+
+        <span class="k">return</span> <span class="n">data</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_extraNodeData</span><span class="p">(</span> <span class="bp">self</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Extra point arrays for VTU output; none for a single file."""</span>
+        <span class="k">return</span> <span class="p">{}</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_extraElemData</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">elemIDs</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Extra cell arrays for VTU output; none for a single file."""</span>
+        <span class="k">return</span> <span class="p">{}</span>
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+      
+<div class="viewcode-block" id="oscar.saveAsVTU">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.saveAsVTU">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">saveAsVTU</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">prefix</span> <span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s1">'None'</span> <span class="p">,</span> <span class="n">cycles</span> <span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span> <span class="p">,</span>
+                   <span class="n">elemGroup</span> <span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s1">'all'</span> <span class="p">,</span> <span class="n">ascii</span> <span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span> <span class="p">,</span>
+                   <span class="n">pvd</span> <span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span> <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Export data to VTK Unstructured Grid (VTU) format.</span>
+<span class="sd">        </span>
+<span class="sd">        Creates VTU files for visualization in ParaView or other VTK-compatible</span>
+<span class="sd">        software. Also generates a PVD file for time series visualization.</span>
+<span class="sd">        </span>
+<span class="sd">        Args:</span>
+<span class="sd">            prefix (str, optional): Prefix for output filenames. If 'None' (default),</span>
+<span class="sd">                uses the prefix of the original HDF5 file.</span>
+<span class="sd">            cycles (int or list, optional): Cycle number(s) to export. Can be an</span>
+<span class="sd">                integer, list, or -1 (default) to export all cycles.</span>
+<span class="sd">            elemGroup (str, optional): Name of the element group to export. If</span>
+<span class="sd">                'all' (default), all elements are exported. All mesh nodes and</span>
+<span class="sd">                node data are still written to the VTU file; only the elements</span>
+<span class="sd">                are filtered.</span>
+<span class="sd">            ascii (bool, optional): If True, write ASCII data. If False</span>
+<span class="sd">                (default), write zlib compressed binary data.</span>
+<span class="sd">            pvd (bool, optional): If True (default), also write &lt;prefix&gt;.pvd.</span>
+<span class="sd">                </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            list: Cycle numbers for which a VTU file was written. Cycles in</span>
+<span class="sd">                which ``elemGroup`` has no elements are left out.</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; # Export all cycles</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile.saveAsVTU()</span>
+<span class="sd">            &gt;&gt;&gt; # Export specific cycles with custom prefix</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile.saveAsVTU(prefix='results', cycles=[1, 5, 10])</span>
+
+<span class="sd">            &gt;&gt;&gt; # Export only a single element group</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile.saveAsVTU(prefix='boundary', elemGroup='boundary')</span>
+<span class="sd">            &gt;&gt;&gt; # Missing groups produce no VTU files for that cycle</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile.saveAsVTU(prefix='missing', elemGroup='does-not-exist')</span>
+<span class="sd">            &gt;&gt;&gt; # Export single cycle as readable ASCII</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile.saveAsVTU(cycles=3, ascii=True)</span>
+<span class="sd">        """</span>
+    
+        <span class="k">if</span> <span class="n">prefix</span> <span class="o">==</span> <span class="s1">'None'</span><span class="p">:</span>
+            <span class="n">prefix</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">prefix</span>
+    
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span> <span class="n">cycles</span> <span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">)</span> <span class="p">):</span>
+            <span class="k">if</span> <span class="n">cycles</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span><span class="p">:</span>
+                <span class="n">cycles</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span><span class="bp">self</span><span class="o">.</span><span class="n">cycleCount</span><span class="o">+</span><span class="mi">1</span><span class="p">)</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">cycles</span> <span class="o">=</span> <span class="p">[</span><span class="n">cycles</span><span class="p">]</span>  
+
+        <span class="n">plotCycles</span> <span class="o">=</span> <span class="p">[]</span>
+      
+        <span class="k">for</span> <span class="n">iCyc</span> <span class="ow">in</span> <span class="n">cycles</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">setCycle</span><span class="p">(</span> <span class="n">iCyc</span> <span class="p">)</span>
+
+            <span class="n">elemIDs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">getElemGroup</span><span class="p">(</span> <span class="n">elemGroup</span> <span class="p">)</span>
+
+            <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">elemIDs</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+                <span class="k">continue</span>
+
+            <span class="n">plotCycles</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">iCyc</span><span class="p">)</span>
+
+            <span class="n">grid</span><span class="p">,</span> <span class="n">elemCount</span><span class="p">,</span> <span class="n">nSkipped</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_buildGrid</span><span class="p">(</span> <span class="n">elemIDs</span> <span class="p">)</span>
+
+            <span class="n">printSummary</span><span class="p">(</span> <span class="n">elemCount</span> <span class="p">,</span> <span class="n">nSkipped</span> <span class="p">)</span>
+
+            <span class="n">writeGrid</span><span class="p">(</span> <span class="n">grid</span> <span class="p">,</span> <span class="n">prefix</span><span class="o">+</span><span class="s1">'_t'</span><span class="o">+</span><span class="nb">str</span><span class="p">(</span><span class="n">iCyc</span><span class="p">)</span><span class="o">+</span><span class="s2">".vtu"</span> <span class="p">,</span> <span class="n">ascii</span><span class="o">=</span><span class="n">ascii</span> <span class="p">)</span>
+
+        <span class="k">if</span> <span class="n">pvd</span><span class="p">:</span>                                     
+            <span class="n">writePVD</span><span class="p">(</span> <span class="n">prefix</span> <span class="p">,</span> <span class="n">plotCycles</span> <span class="p">)</span>
+        
+        <span class="k">return</span> <span class="p">[</span> <span class="nb">int</span><span class="p">(</span><span class="n">c</span><span class="p">)</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">plotCycles</span> <span class="p">]</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  saveAsDat</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+    
+<div class="viewcode-block" id="oscar.saveAsDat">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.saveAsDat">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">saveAsDat</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">fileName</span> <span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s1">'None'</span> <span class="p">,</span> <span class="n">cycle</span> <span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span> <span class="p">,</span> <span class="n">output</span> <span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"dawn"</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Export data to Dawn DAT format.</span>
+<span class="sd">        </span>
+<span class="sd">        Creates a text-based DAT file containing mesh and simulation data.</span>
+<span class="sd">        </span>
+<span class="sd">        Args:</span>
+<span class="sd">            fileName (str, optional): Output filename. If 'None' (default), uses</span>
+<span class="sd">                the prefix of the HDF5 file. Extension .dat is added if not present.</span>
+<span class="sd">            cycle (int, optional): Cycle number to export. If -1 (default),</span>
+<span class="sd">                exports undeformed configuration from cycle 1.</span>
+<span class="sd">            output (str, optional): Output format type. Either 'dawn' or 'pyfem'.</span>
+<span class="sd">                Default is 'dawn'.</span>
+<span class="sd">                </span>
+<span class="sd">        Returns:</span>
+<span class="sd">            None</span>
+<span class="sd">            </span>
+<span class="sd">        Examples:</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile = oscar('simulation.h5')</span>
+<span class="sd">            &gt;&gt;&gt; # Export undeformed mesh</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile.saveAsDat('mesh.dat')</span>
+<span class="sd">            &gt;&gt;&gt; # Export deformed configuration at cycle 10</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile.saveAsDat('deformed.dat', cycle=10)</span>
+<span class="sd">            &gt;&gt;&gt; # Export in PyFEM format</span>
+<span class="sd">            &gt;&gt;&gt; oscarFile.saveAsDat('model.dat', cycle=5, output='pyfem')</span>
+<span class="sd">        """</span>
+    
+        <span class="k">if</span> <span class="n">output</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span> <span class="s1">'dawn'</span> <span class="p">,</span> <span class="s1">'pyfem'</span> <span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"saveAsDat: unknown output format '</span><span class="si">{</span><span class="n">output</span><span class="si">}</span><span class="s2">', "</span>
+                              <span class="s2">"use 'dawn' or 'pyfem'."</span><span class="p">)</span>
+
+        <span class="k">if</span> <span class="n">fileName</span> <span class="o">==</span> <span class="s1">'None'</span><span class="p">:</span>
+            <span class="n">fileName</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">prefix</span> <span class="o">+</span> <span class="s1">'.dat'</span>
+
+        <span class="n">deformed</span> <span class="o">=</span> <span class="kc">True</span>
+        
+        <span class="k">if</span> <span class="n">cycle</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span><span class="p">:</span>
+            <span class="n">deformed</span> <span class="o">=</span> <span class="kc">False</span>
+            <span class="n">cycle</span> <span class="o">=</span> <span class="mi">1</span>
+    
+        <span class="bp">self</span><span class="o">.</span><span class="n">setCycle</span><span class="p">(</span> <span class="n">cycle</span> <span class="p">)</span>
+
+        <span class="n">datFile</span> <span class="o">=</span> <span class="nb">open</span><span class="p">(</span><span class="n">fileName</span><span class="p">,</span> <span class="s1">'w'</span><span class="p">)</span>
+       
+        <span class="n">coordinates</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">getCoords</span><span class="p">()</span>
+    
+        <span class="n">datFile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"&lt;Nodes&gt;</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
+        
+        <span class="k">if</span> <span class="n">deformed</span><span class="p">:</span>
+            <span class="n">coordinates</span> <span class="o">=</span> <span class="n">coordinates</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">getNodeData</span><span class="p">(</span> <span class="s2">"displacements"</span> <span class="p">)</span>
+               
+        <span class="k">for</span> <span class="n">nodeID</span><span class="p">,</span><span class="n">crd</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">coordinates</span><span class="p">):</span>
+            <span class="n">datFile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"  </span><span class="si">%d</span><span class="s2">"</span> <span class="o">%</span><span class="n">nodeID</span> <span class="p">)</span>
+            <span class="k">for</span> <span class="n">x</span> <span class="ow">in</span> <span class="n">crd</span><span class="p">:</span>
+                <span class="n">datFile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"  </span><span class="si">%e</span><span class="s2">"</span> <span class="o">%</span><span class="n">x</span> <span class="p">)</span>
+            <span class="n">datFile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">" ;</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
+      
+        <span class="n">datFile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"&lt;/Nodes&gt;</span><span class="se">\n\n</span><span class="s2">"</span><span class="p">)</span>      
+           
+        <span class="n">datFile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"&lt;Elements&gt;</span><span class="se">\n\n</span><span class="s2">"</span><span class="p">)</span>
+    
+        <span class="k">if</span> <span class="n">output</span> <span class="o">==</span> <span class="s1">'dawn'</span><span class="p">:</span>
+            <span class="k">for</span> <span class="n">elemID</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">elemCount</span><span class="p">()):</span>
+                <span class="n">datFile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"  </span><span class="si">%d</span><span class="s2">"</span> <span class="o">%</span><span class="n">elemID</span> <span class="p">)</span>
+
+                <span class="k">for</span> <span class="n">iNod</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">getElemNodes</span><span class="p">(</span><span class="n">elemID</span><span class="p">):</span>
+                    <span class="n">datFile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"  </span><span class="si">%d</span><span class="s2">"</span> <span class="o">%</span><span class="n">iNod</span> <span class="p">)</span>
+
+                <span class="n">datFile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">" ;</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
+
+        <span class="k">elif</span> <span class="n">output</span> <span class="o">==</span> <span class="s1">'pyfem'</span><span class="p">:</span>
+            <span class="n">k</span> <span class="o">=</span> <span class="mi">0</span>
+
+            <span class="k">for</span> <span class="n">grp</span> <span class="ow">in</span> <span class="p">[</span><span class="s1">'all'</span><span class="p">]:</span>
+                <span class="k">for</span> <span class="n">elemID</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">getElemGroup</span><span class="p">(</span> <span class="n">grp</span> <span class="p">):</span>
+                    <span class="n">datFile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"  </span><span class="si">%d</span><span class="s2"> </span><span class="si">%s</span><span class="s2">"</span> <span class="o">%</span><span class="p">(</span><span class="n">k</span><span class="p">,</span><span class="n">grp</span><span class="p">)</span> <span class="p">)</span>
+
+                    <span class="k">for</span> <span class="n">iNod</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">getElemNodes</span><span class="p">(</span><span class="n">elemID</span><span class="p">):</span>
+                        <span class="n">datFile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"  </span><span class="si">%d</span><span class="s2">"</span> <span class="o">%</span><span class="n">iNod</span> <span class="p">)</span>
+
+                    <span class="n">datFile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">" ;</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
+
+                    <span class="n">k</span> <span class="o">=</span> <span class="n">k</span><span class="o">+</span><span class="mi">1</span>
+
+        <span class="n">datFile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"&lt;/Elements&gt;</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
+        
+        <span class="n">nodeGroups</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">getNodeGroupNames</span><span class="p">()</span>
+  
+        <span class="k">for</span> <span class="n">grp</span> <span class="ow">in</span> <span class="n">nodeGroups</span><span class="p">:</span>
+            <span class="n">datFile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"&lt;NodeGroup name = '</span><span class="si">%s</span><span class="s2">'&gt;</span><span class="se">\n</span><span class="s2">  {"</span> <span class="o">%</span><span class="n">grp</span><span class="p">)</span> 
+            <span class="n">nodeIDs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">getNodeGroup</span><span class="p">(</span> <span class="n">grp</span> <span class="p">)</span>
+      
+            <span class="k">for</span> <span class="n">k</span><span class="p">,</span><span class="n">nodeID</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">nodeIDs</span><span class="p">):</span>
+                <span class="n">datFile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">" </span><span class="si">%d</span><span class="s2">"</span> <span class="o">%</span><span class="n">nodeID</span><span class="p">)</span> 
+                <span class="k">if</span> <span class="p">(</span><span class="n">k</span><span class="o">+</span><span class="mi">1</span><span class="p">)</span><span class="o">%</span><span class="mi">10</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+                    <span class="n">datFile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
+                 
+            <span class="n">datFile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">" }</span><span class="se">\n</span><span class="s2">&lt;/NodeGroup&gt;</span><span class="se">\n\n</span><span class="s2">"</span><span class="p">)</span> 
+    
+        <span class="k">if</span> <span class="n">output</span> <span class="o">==</span> <span class="s1">'dawn'</span><span class="p">:</span>    
+            <span class="n">elemGroups</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">getElemGroupNames</span><span class="p">()</span>
+  
+            <span class="k">for</span> <span class="n">grp</span> <span class="ow">in</span> <span class="n">elemGroups</span><span class="p">:</span>
+                <span class="n">datFile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"&lt;ElementGroup name = '</span><span class="si">%s</span><span class="s2">'&gt;</span><span class="se">\n</span><span class="s2">  {"</span> <span class="o">%</span><span class="n">grp</span><span class="p">)</span> 
+                <span class="n">elemIDs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">getElemGroup</span><span class="p">(</span> <span class="n">grp</span> <span class="p">)</span>
+      
+                <span class="k">for</span> <span class="n">k</span><span class="p">,</span><span class="n">elemID</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">elemIDs</span><span class="p">):</span>
+                    <span class="n">datFile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">" </span><span class="si">%d</span><span class="s2">"</span> <span class="o">%</span><span class="n">elemID</span><span class="p">)</span> 
+                    <span class="k">if</span> <span class="p">(</span><span class="n">k</span><span class="o">+</span><span class="mi">1</span><span class="p">)</span><span class="o">%</span><span class="mi">10</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+                        <span class="n">datFile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
+        
+                <span class="n">datFile</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="s2">" }</span><span class="se">\n</span><span class="s2">&lt;/ElementGroup&gt;</span><span class="se">\n\n</span><span class="s2">"</span><span class="p">)</span>       
+        
+        <span class="n">datFile</span><span class="o">.</span><span class="n">close</span><span class="p">()</span></div>
+
+  
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+      
+<div class="viewcode-block" id="oscar.saveModes">
+<a class="viewcode-back" href="../../api.html#oscar.oscar.oscar.saveModes">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">saveModes</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">prefix</span> <span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s1">'None'</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Export mode shapes to VTU format (not implemented).</span>
+
+<span class="sd">        The storage of mode shapes in the HDF5 file is not specified yet, so</span>
+<span class="sd">        this method cannot be used. It is kept as a placeholder for the API.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            prefix (str, optional): Prefix for output filenames.</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            NotImplementedError: Always.</span>
+<span class="sd">        """</span>
+
+        <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span><span class="s2">"saveModes is not implemented: the layout "</span>
+                                  <span class="s2">"of mode shape data in the HDF5 file is not "</span>
+                                  <span class="s2">"specified yet."</span><span class="p">)</span></div>
+</div>
+
+</pre></div>
+
+           </div>
+          </div>
+          <footer>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2026, Joris Remmers.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

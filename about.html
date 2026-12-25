@@ -1,0 +1,442 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="./">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Data Structure &mdash; Oscar 2026.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="_static/jquery.js?v=5d32c60e"></script>
+      <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="_static/documentation_options.js?v=67e3fa0a"></script>
+      <script src="_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="_static/js/theme.js"></script>
+    <link rel="author" title="About these documents" href="#" />
+    <link rel="index" title="Index" href="genindex.html" />
+    <link rel="search" title="Search" href="search.html" />
+    <link rel="next" title="Installation" href="install.html" />
+    <link rel="prev" title="Oscar documentation" href="index.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="index.html" class="icon icon-home">
+            Oscar
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <p class="caption" role="heading"><span class="caption-text">Contents:</span></p>
+<ul class="current">
+<li class="toctree-l1 current"><a class="current reference internal" href="#">Data Structure</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#oscar-hdf5-file-format">Oscar HDF5 File Format</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="#file-structure-overview">File Structure Overview</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#file-attributes">File Attributes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#mesh">Mesh</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#groups">Groups</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#field-data">Field Data</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#multi-processor-files">Multi-Processor Files</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#data-access-pattern">Data Access Pattern</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#workflow-diagram">Workflow Diagram</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#memory-layout">Memory Layout</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#type-definitions">Type Definitions</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="install.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="api.html">Python API Reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="examples.html">Examples</a></li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="index.html">Oscar</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="index.html" class="icon icon-home" aria-label="Home"></a></li>
+      <li class="breadcrumb-item active">Data Structure</li>
+      <li class="wy-breadcrumbs-aside">
+            <a href="_sources/about.rst.txt" rel="nofollow"> View page source</a>
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <section id="data-structure">
+<h1>Data Structure<a class="headerlink" href="#data-structure" title="Link to this heading"></a></h1>
+<section id="oscar-hdf5-file-format">
+<h2>Oscar HDF5 File Format<a class="headerlink" href="#oscar-hdf5-file-format" title="Link to this heading"></a></h2>
+<p>Oscar reads the HDF5 result files of a finite element simulation. A file holds
+a mesh and the results of one or more time steps, called cycles. This section
+specifies the layout as Oscar reads it; names are case sensitive.</p>
+<section id="file-structure-overview">
+<h3>File Structure Overview<a class="headerlink" href="#file-structure-overview" title="Link to this heading"></a></h3>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>simulation.h5
+│
+├── attributes: cycleCount, version
+│
+├── nodes                      (optional: mesh that is the same in all cycles)
+│   ├── coordinates            float  [nNodes, rank]
+│   └── nodeIDs                int    [nNodes]
+├── elements                   (optional, together with nodes)
+│   ├── connectivity           int    [sum of nodes per element]
+│   ├── offsets                int    [nElements]
+│   ├── elementIDs             int    [nElements]
+│   └── familyIDs              int    [nElements]   (optional)
+├── nodeGroups/&lt;name&gt;          int    [n]           (optional)
+├── elementGroups/&lt;name&gt;       int    [n]           (optional)
+│
+├── cycle1
+│   ├── attribute: cycle
+│   ├── nodes, elements        (when the mesh is stored per cycle; same layout)
+│   ├── nodeGroups/&lt;name&gt;      (optional)
+│   ├── elementGroups/&lt;name&gt;   (optional)
+│   ├── nodeData/&lt;name&gt;        float  [nNodes] or [nNodes, nComponents]
+│   ├── elementData/&lt;name&gt;     float  [nElements] or [nElements, nComponents]   (optional)
+│   └── macrofield/&lt;name&gt;      float  scalar or array                           (optional)
+├── cycle2
+└── ...
+</pre></div>
+</div>
+</section>
+<section id="file-attributes">
+<h3>File Attributes<a class="headerlink" href="#file-attributes" title="Link to this heading"></a></h3>
+<table class="docutils align-default">
+<colgroup>
+<col style="width: 18.0%" />
+<col style="width: 12.0%" />
+<col style="width: 12.0%" />
+<col style="width: 58.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Attribute</p></th>
+<th class="head"><p>Type</p></th>
+<th class="head"><p>Required</p></th>
+<th class="head"><p>Meaning</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">cycleCount</span></code></p></td>
+<td><p>int</p></td>
+<td><p>yes</p></td>
+<td><p>Number of cycles. The cycles are the groups <code class="docutils literal notranslate"><span class="pre">cycle1</span></code> to <code class="docutils literal notranslate"><span class="pre">cycle&lt;cycleCount&gt;</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">version</span></code></p></td>
+<td><p>float</p></td>
+<td><p>no</p></td>
+<td><p>Format version. Files with a version below 1.0 are rejected.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">fileFormat</span></code></p></td>
+<td><p>string</p></td>
+<td><p>no</p></td>
+<td><p>Format name, <code class="docutils literal notranslate"><span class="pre">RNDF</span></code>. Only checked by <code class="docutils literal notranslate"><span class="pre">versionCheck</span></code>; the sample files do not have it.</p></td>
+</tr>
+</tbody>
+</table>
+<p>Each <code class="docutils literal notranslate"><span class="pre">cycle&lt;n&gt;</span></code> group has an attribute <code class="docutils literal notranslate"><span class="pre">cycle</span></code> with its number.</p>
+</section>
+<section id="mesh">
+<h3>Mesh<a class="headerlink" href="#mesh" title="Link to this heading"></a></h3>
+<p>The mesh is stored at file level when it is the same in all cycles, and in each
+cycle group otherwise. When both exist, the file level mesh is used.</p>
+<p><strong>nodes</strong></p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">coordinates</span></code>: node coordinates, shape <code class="docutils literal notranslate"><span class="pre">[nNodes,</span> <span class="pre">rank]</span></code> with rank 2 or 3.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">nodeIDs</span></code>: node IDs as used by the solver. They need not start at 0 or 1 or
+be contiguous.</p></li>
+</ul>
+<p><strong>elements</strong></p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">connectivity</span></code>: the nodes of all elements one after the other, as 0-based
+indices into <code class="docutils literal notranslate"><span class="pre">coordinates</span></code> (not node IDs).</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">offsets</span></code>: the end of each element in <code class="docutils literal notranslate"><span class="pre">connectivity</span></code> (exclusive), as in
+VTK. Element <code class="docutils literal notranslate"><span class="pre">e</span></code> uses <code class="docutils literal notranslate"><span class="pre">connectivity[offsets[e-1]:offsets[e]]</span></code>, with 0 as
+the start of element 0.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">elementIDs</span></code>: element IDs as used by the solver.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">familyIDs</span></code> (optional): element family, 0 when absent.</p></li>
+</ul>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">connectivity</span> <span class="o">=</span> <span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">4</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span>   <span class="c1"># element 0: quad</span>
+                <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">5</span><span class="p">,</span> <span class="mi">4</span><span class="p">]</span>   <span class="c1"># element 1: quad</span>
+<span class="n">offsets</span>      <span class="o">=</span> <span class="p">[</span><span class="mi">4</span><span class="p">,</span> <span class="mi">8</span><span class="p">]</span>
+</pre></div>
+</div>
+<p><strong>Element families</strong></p>
+<p>The family and the number of nodes decide how an element is written to VTK.
+Higher order elements are written with their corner nodes.</p>
+<table class="docutils align-default">
+<colgroup>
+<col style="width: 10.0%" />
+<col style="width: 14.0%" />
+<col style="width: 26.0%" />
+<col style="width: 50.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>ID</p></th>
+<th class="head"><p>Family</p></th>
+<th class="head"><p>Nodes per element</p></th>
+<th class="head"><p>VTK cells</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>0</p></td>
+<td><p>continuum</p></td>
+<td><p>2D: 3, 4, 6, 8, 9; 3D: 4, 5, 6, 8, 16</p></td>
+<td><p>triangle, quad, tetra, pyramid, wedge or hexahedron. Other node counts are skipped.</p></td>
+</tr>
+<tr class="row-odd"><td><p>1</p></td>
+<td><p>interface</p></td>
+<td><p>2D: 4; 3D: 6, 8</p></td>
+<td><p>two lines, triangles or quads, one per face</p></td>
+</tr>
+<tr class="row-even"><td><p>2</p></td>
+<td><p>surface</p></td>
+<td><p>2D: 2; 3D: 3, 4</p></td>
+<td><p>line, triangle or quad</p></td>
+</tr>
+<tr class="row-odd"><td><p>3</p></td>
+<td><p>beam</p></td>
+<td><p>2, 3</p></td>
+<td><p>line between the end nodes</p></td>
+</tr>
+<tr class="row-even"><td><p>4</p></td>
+<td><p>shell</p></td>
+<td><p>3, 4</p></td>
+<td><p>triangle or quad</p></td>
+</tr>
+</tbody>
+</table>
+<p>Elements with a family ID of 5 or higher are not written.</p>
+</section>
+<section id="groups">
+<h3>Groups<a class="headerlink" href="#groups" title="Link to this heading"></a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">nodeGroups</span></code> and <code class="docutils literal notranslate"><span class="pre">elementGroups</span></code> hold named sets of 0-based indices into
+the nodes and elements of the file (not IDs). They are stored at file level or
+per cycle; a cycle level group takes precedence.</p>
+</section>
+<section id="field-data">
+<h3>Field Data<a class="headerlink" href="#field-data" title="Link to this heading"></a></h3>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">nodeData</span></code>: one value or row per node, for example <code class="docutils literal notranslate"><span class="pre">displacements</span></code>
+<code class="docutils literal notranslate"><span class="pre">[nNodes,</span> <span class="pre">rank]</span></code> and stress components <code class="docutils literal notranslate"><span class="pre">S11</span></code>, <code class="docutils literal notranslate"><span class="pre">S22</span></code>, … <code class="docutils literal notranslate"><span class="pre">[nNodes]</span></code>.
+2D displacements are written to VTK as 3D vectors with a zero z component.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">elementData</span></code>: one value or row per element.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">macrofield</span></code>: homogenised quantities of RVE simulations, such as
+<code class="docutils literal notranslate"><span class="pre">thermalCond</span></code>, <code class="docutils literal notranslate"><span class="pre">stresses</span></code> or <code class="docutils literal notranslate"><span class="pre">density</span></code>; read with <code class="docutils literal notranslate"><span class="pre">getMacroFieldData</span></code>.</p></li>
+</ul>
+</section>
+<section id="multi-processor-files">
+<span id="parallel-files"></span><h3>Multi-Processor Files<a class="headerlink" href="#multi-processor-files" title="Link to this heading"></a></h3>
+<p>For parallel simulations, data is distributed across multiple files:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>simulation_p0.h5  ← Processor 0 partition
+simulation_p1.h5  ← Processor 1 partition
+simulation_p2.h5  ← Processor 2 partition
+...
+simulation_pN.h5  ← Processor N partition
+</pre></div>
+</div>
+<p>Each file has the same structure as a single file, with the elements of one
+partition:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">connectivity</span></code> holds local, 0-based node indices of the file.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">nodeIDs</span></code> and <code class="docutils literal notranslate"><span class="pre">elementIDs</span></code> hold global IDs, the same in every file.</p></li>
+<li><p>Nodes on a partition boundary are stored in every partition that uses them.
+Their coordinates and displacements are equal in all files.</p></li>
+<li><p>Nodal values that the solver averages from elements, such as stresses, are
+averaged over the elements of the own partition only, so they differ
+between partitions at boundary nodes.</p></li>
+<li><p>Node and element groups hold local 0-based indices and are only present in
+the partitions that have members.</p></li>
+</ul>
+<p><code class="docutils literal notranslate"><span class="pre">ParallelOscar</span></code> and <code class="docutils literal notranslate"><span class="pre">h5tovtk</span></code> merge the partitions as follows:</p>
+<ul class="simple">
+<li><p>Nodes are matched on <code class="docutils literal notranslate"><span class="pre">nodeIDs</span></code> and ordered by ID.</p></li>
+<li><p>Elements are matched on <code class="docutils literal notranslate"><span class="pre">elementIDs</span></code> and ordered by ID. An element stored
+in more than one partition is kept once, from the lowest rank.</p></li>
+<li><p>At a shared node each partition’s value is weighted by the number of its
+elements that contain the node. This gives the same result as a serial run
+when the solver averages element contributions with equal weights, and
+leaves continuous fields such as displacements unchanged.</p></li>
+<li><p>Groups are merged and refer to the merged nodes and elements.</p></li>
+</ul>
+<p>Merged VTU files have four extra arrays: <code class="docutils literal notranslate"><span class="pre">nodeID</span></code> and <code class="docutils literal notranslate"><span class="pre">nRanks</span></code> (number of
+partitions that hold the node, more than 1 on boundaries) per point, and
+<code class="docutils literal notranslate"><span class="pre">elementID</span></code> and <code class="docutils literal notranslate"><span class="pre">partition</span></code> (rank) per cell.</p>
+</section>
+<section id="data-access-pattern">
+<h3>Data Access Pattern<a class="headerlink" href="#data-access-pattern" title="Link to this heading"></a></h3>
+<p>The oscar class provides a unified interface to access this hierarchical structure:</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>oscar Object
+│
+├── File Management
+│   ├── prefix: Base filename
+│   ├── cycleCount: Total cycles
+│   └── cycle: Current active cycle
+│
+├── Mesh Access
+│   ├── coordinates, connectivity, offsets, familyIDs
+│   ├── getCoords(nodeID)
+│   └── getElemNodes(elemID)
+│
+├── Group Access
+│   ├── getNodeGroupNames()
+│   ├── getNodeGroup(name)
+│   ├── getElemGroupNames()
+│   └── getElemGroup(name)
+│
+├── Data Access
+│   ├── nodeDataSets()
+│   ├── elemDataSets()
+│   ├── getNodeData(label, nodeID)
+│   ├── getElemData(label, elemID)
+│   └── getMacroFieldData(label)
+│
+└── Export
+    ├── buildGrid()
+    ├── saveAsVTU()
+    └── saveAsDat()
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">ParallelOscar</span></code> offers the same interface for the partition files of a
+parallel simulation.</p>
+</section>
+<section id="workflow-diagram">
+<h3>Workflow Diagram<a class="headerlink" href="#workflow-diagram" title="Link to this heading"></a></h3>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>┌─────────────────┐
+│   HDF5 File     │
+│  (simulation.h5)│
+└────────┬────────┘
+         │
+         │ open
+         ▼
+┌─────────────────┐
+│  oscar Object   │
+│                 │
+│  setCycle(n)    │◄─── Select time step
+└────────┬────────┘
+         │
+         ├─────► getCoords()          ─► Node coordinates
+         │
+         ├─────► getNodeData(label)   ─► Field data at nodes
+         │
+         ├─────► getElemData(label)   ─► Field data at elements
+         │
+         ├─────► getNodeGroup(name)   ─► Node groups
+         │
+         ├─────► getElemGroup(name)   ─► Element groups
+         │
+         └─────► saveAsVTU()          ─► Export to VTK format
+                 └─► .vtu files
+                 └─► .pvd file
+</pre></div>
+</div>
+</section>
+<section id="memory-layout">
+<h3>Memory Layout<a class="headerlink" href="#memory-layout" title="Link to this heading"></a></h3>
+<p><strong>Efficient Data Storage:</strong></p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Node Coordinates (2D Example):
+┌──────────┬──────────┐
+│    X     │    Y     │
+├──────────┼──────────┤
+│  0.0     │   0.0    │  ← Node 0
+│  1.0     │   0.0    │  ← Node 1
+│  1.0     │   1.0    │  ← Node 2
+│  0.0     │   1.0    │  ← Node 3
+└──────────┴──────────┘
+
+Element Connectivity (Flat Array):
+┌───┬───┬───┬───┬───┬───┬───┬───┐
+│ 0 │ 1 │ 2 │ 3 │ 1 │ 4 │ 5 │ 2 │
+└───┴───┴───┴───┴───┴───┴───┴───┘
+  └─────────┘   └─────────────┘
+    Element 0      Element 1
+
+Offsets Array:
+┌───┬───┐
+│ 4 │ 8 │  ← Element boundaries
+└───┴───┘
+
+Field Data (Displacement, 2D):
+┌──────────┬──────────┐
+│   U_X    │   U_Y    │
+├──────────┼──────────┤
+│  0.001   │  0.002   │  ← Node 0
+│  0.003   │  0.001   │  ← Node 1
+│  0.004   │  0.005   │  ← Node 2
+└──────────┴──────────┘
+</pre></div>
+</div>
+</section>
+<section id="type-definitions">
+<h3>Type Definitions<a class="headerlink" href="#type-definitions" title="Link to this heading"></a></h3>
+<p>The oscar package uses the following data types:</p>
+<ul class="simple">
+<li><p><strong>Coordinates</strong>: <code class="docutils literal notranslate"><span class="pre">numpy.ndarray</span></code> of shape <code class="docutils literal notranslate"><span class="pre">(n,</span> <span class="pre">2)</span></code> or <code class="docutils literal notranslate"><span class="pre">(n,</span> <span class="pre">3)</span></code></p></li>
+<li><p><strong>Connectivity</strong>: flat <code class="docutils literal notranslate"><span class="pre">numpy.ndarray</span></code> of 0-based node indices with an offsets array</p></li>
+<li><p><strong>Field Data</strong>: <code class="docutils literal notranslate"><span class="pre">numpy.ndarray</span></code> of shape <code class="docutils literal notranslate"><span class="pre">(n_entities,</span> <span class="pre">n_components)</span></code></p></li>
+<li><p><strong>Node/Element IDs</strong>: <code class="docutils literal notranslate"><span class="pre">numpy.ndarray</span></code> or <code class="docutils literal notranslate"><span class="pre">list[int]</span></code></p></li>
+<li><p><strong>Groups</strong>: <code class="docutils literal notranslate"><span class="pre">numpy.ndarray</span></code> of 0-based node or element indices</p></li>
+</ul>
+</section>
+</section>
+</section>
+
+
+           </div>
+          </div>
+          <footer><div class="rst-footer-buttons" role="navigation" aria-label="Footer">
+        <a href="index.html" class="btn btn-neutral float-left" title="Oscar documentation" accesskey="p" rel="prev"><span class="fa fa-arrow-circle-left" aria-hidden="true"></span> Previous</a>
+        <a href="install.html" class="btn btn-neutral float-right" title="Installation" accesskey="n" rel="next">Next <span class="fa fa-arrow-circle-right" aria-hidden="true"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2026, Joris Remmers.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>

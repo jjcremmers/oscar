@@ -1,0 +1,897 @@
+
+
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" data-content_root="../../">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>oscar.parallel &mdash; Oscar 2026.12 documentation</title>
+      <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=b86133f3" />
+      <link rel="stylesheet" type="text/css" href="../../_static/css/theme.css?v=9edc463e" />
+
+  
+      <script src="../../_static/jquery.js?v=5d32c60e"></script>
+      <script src="../../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
+      <script src="../../_static/documentation_options.js?v=67e3fa0a"></script>
+      <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
+      <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../_static/js/theme.js"></script>
+    <link rel="author" title="About these documents" href="../../about.html" />
+    <link rel="index" title="Index" href="../../genindex.html" />
+    <link rel="search" title="Search" href="../../search.html" /> 
+</head>
+
+<body class="wy-body-for-nav"> 
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search" >
+
+          
+          
+          <a href="../../index.html" class="icon icon-home">
+            Oscar
+          </a>
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+        </div><div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <p class="caption" role="heading"><span class="caption-text">Contents:</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../../about.html">Data Structure</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../install.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../api.html">Python API Reference</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../examples.html">Examples</a></li>
+</ul>
+
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap"><nav class="wy-nav-top" aria-label="Mobile navigation menu" >
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../../index.html">Oscar</a>
+      </nav>
+
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          <div role="navigation" aria-label="Page navigation">
+  <ul class="wy-breadcrumbs">
+      <li><a href="../../index.html" class="icon icon-home" aria-label="Home"></a></li>
+          <li class="breadcrumb-item"><a href="../index.html">Module code</a></li>
+      <li class="breadcrumb-item active">oscar.parallel</li>
+      <li class="wy-breadcrumbs-aside">
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+             
+  <h1>Source code for oscar.parallel</h1><div class="highlight"><pre>
+<span></span><span class="sd">"""Read and convert the HDF5 output of parallel simulations.</span>
+
+<span class="sd">A parallel simulation writes one file per processor, ``&lt;prefix&gt;_p&lt;k&gt;.h5``.</span>
+<span class="sd">Each file holds the elements of one partition, with connectivity in local</span>
+<span class="sd">node indices and global node and element IDs. Nodes on partition boundaries</span>
+<span class="sd">appear in more than one file.</span>
+
+<span class="sd">:class:`ParallelOscar` merges the partitions on their global IDs and offers</span>
+<span class="sd">the same interface as :class:`oscar.oscar.oscar`, so a parallel result can be</span>
+<span class="sd">converted, inspected or written like a single file. :func:`convertParallel`</span>
+<span class="sd">and :func:`convert` write VTU output in one of three modes:</span>
+
+<span class="sd">``merge``</span>
+<span class="sd">    One VTU file per cycle with the merged mesh (default).</span>
+<span class="sd">``pvtu``</span>
+<span class="sd">    One VTU piece per partition and a ``.pvtu`` file per cycle that ParaView</span>
+<span class="sd">    opens as one dataset. Node fields are merged, so there are no seams.</span>
+<span class="sd">``pieces``</span>
+<span class="sd">    The partitions as they are stored, one VTU file per partition, listed</span>
+<span class="sd">    as separate parts in the PVD file. Useful to inspect the partitioning.</span>
+
+<span class="sd">  (c) Joris Remmers (2021-2026)</span>
+
+<span class="sd">"""</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">multiprocessing</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">concurrent.futures</span><span class="w"> </span><span class="kn">import</span> <span class="n">ProcessPoolExecutor</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">.oscar</span><span class="w"> </span><span class="kn">import</span> <span class="n">oscar</span><span class="p">,</span> <span class="n">writePVD</span><span class="p">,</span> <span class="n">PVDfileName</span><span class="p">,</span> <span class="n">familySummary</span><span class="p">,</span> <span class="n">printSummary</span><span class="p">,</span> <span class="n">_selectsAll</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">.VTKutils</span><span class="w"> </span><span class="kn">import</span> <span class="n">assembleGrid</span><span class="p">,</span> <span class="n">writeGrid</span><span class="p">,</span> <span class="n">writePVTU</span>
+
+<span class="n">__all__</span> <span class="o">=</span> <span class="p">[</span> <span class="s2">"ParallelOscar"</span> <span class="p">,</span> <span class="s2">"convert"</span> <span class="p">,</span> <span class="s2">"convertParallel"</span> <span class="p">,</span>
+            <span class="s2">"findPartitionFiles"</span> <span class="p">,</span> <span class="s2">"detectInput"</span> <span class="p">,</span> <span class="s2">"MODES"</span> <span class="p">]</span>
+
+<span class="n">MODES</span> <span class="o">=</span> <span class="p">(</span> <span class="s2">"merge"</span> <span class="p">,</span> <span class="s2">"pvtu"</span> <span class="p">,</span> <span class="s2">"pieces"</span> <span class="p">)</span>
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  File discovery</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<div class="viewcode-block" id="findPartitionFiles">
+<a class="viewcode-back" href="../../api.html#oscar.parallel.findPartitionFiles">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">findPartitionFiles</span><span class="p">(</span> <span class="n">prefix</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Return the partition files ``&lt;prefix&gt;_p&lt;k&gt;.h5``, ordered by rank.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        prefix (str): Path and name of the simulation without ``_p&lt;k&gt;.h5``.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        list[str]: File names for ranks 0 to N-1.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        FileNotFoundError: If there are no partition files.</span>
+<span class="sd">        ValueError: If one or more ranks between 0 and the highest rank are</span>
+<span class="sd">            missing.</span>
+
+<span class="sd">    Examples:</span>
+<span class="sd">        &gt;&gt;&gt; findPartitionFiles('results/simulation')</span>
+<span class="sd">        ['results/simulation_p0.h5', 'results/simulation_p1.h5']</span>
+<span class="sd">    """</span>
+
+    <span class="n">directory</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">dirname</span><span class="p">(</span> <span class="n">prefix</span> <span class="p">)</span>
+    <span class="n">pattern</span>   <span class="o">=</span> <span class="n">re</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span> <span class="n">re</span><span class="o">.</span><span class="n">escape</span><span class="p">(</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">basename</span><span class="p">(</span> <span class="n">prefix</span> <span class="p">)</span> <span class="p">)</span> <span class="o">+</span> <span class="sa">r</span><span class="s1">'_p(\d+)\.h5$'</span> <span class="p">)</span>
+
+    <span class="n">ranks</span> <span class="o">=</span> <span class="p">{}</span>
+
+    <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">os</span><span class="o">.</span><span class="n">listdir</span><span class="p">(</span> <span class="n">directory</span> <span class="ow">or</span> <span class="s1">'.'</span> <span class="p">):</span>
+        <span class="n">match</span> <span class="o">=</span> <span class="n">pattern</span><span class="o">.</span><span class="n">match</span><span class="p">(</span> <span class="n">name</span> <span class="p">)</span>
+        <span class="k">if</span> <span class="n">match</span><span class="p">:</span>
+            <span class="n">ranks</span><span class="p">[</span> <span class="nb">int</span><span class="p">(</span> <span class="n">match</span><span class="o">.</span><span class="n">group</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span> <span class="p">)</span> <span class="p">]</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span> <span class="n">directory</span> <span class="p">,</span> <span class="n">name</span> <span class="p">)</span>
+
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">ranks</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">FileNotFoundError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"No partition files '</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_p&lt;k&gt;.h5' found."</span><span class="p">)</span>
+
+    <span class="n">missing</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span> <span class="nb">set</span><span class="p">(</span> <span class="nb">range</span><span class="p">(</span> <span class="nb">max</span><span class="p">(</span><span class="n">ranks</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span> <span class="p">)</span> <span class="p">)</span> <span class="o">-</span> <span class="nb">set</span><span class="p">(</span> <span class="n">ranks</span> <span class="p">)</span> <span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">missing</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Partition files of '</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">' are incomplete: "</span>
+                         <span class="sa">f</span><span class="s2">"ranks </span><span class="si">{</span><span class="n">missing</span><span class="si">}</span><span class="s2"> are missing."</span><span class="p">)</span>
+
+    <span class="k">return</span> <span class="p">[</span> <span class="n">ranks</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span> <span class="nb">len</span><span class="p">(</span><span class="n">ranks</span><span class="p">)</span> <span class="p">)</span> <span class="p">]</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<div class="viewcode-block" id="detectInput">
+<a class="viewcode-back" href="../../api.html#oscar.parallel.detectInput">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">detectInput</span><span class="p">(</span> <span class="n">fileName</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Decide whether a name refers to a single file or to partition files.</span>
+
+<span class="sd">    Accepts ``simulation``, ``simulation.h5`` and ``simulation_p0.h5``.</span>
+<span class="sd">    Partition files take precedence when both kinds exist.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        fileName (str): Name given by the user.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        tuple: ``(name, nProc)``: the prefix of the partition files and their</span>
+<span class="sd">            number, or the name of the single file (with ``.h5``) and 0.</span>
+<span class="sd">    """</span>
+
+    <span class="n">name</span> <span class="o">=</span> <span class="n">fileName</span><span class="p">[:</span><span class="o">-</span><span class="mi">3</span><span class="p">]</span> <span class="k">if</span> <span class="n">fileName</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s1">'.h5'</span><span class="p">)</span> <span class="k">else</span> <span class="n">fileName</span>
+
+    <span class="n">candidates</span> <span class="o">=</span> <span class="p">[</span> <span class="n">name</span> <span class="p">]</span>
+
+    <span class="n">match</span> <span class="o">=</span> <span class="n">re</span><span class="o">.</span><span class="n">match</span><span class="p">(</span> <span class="sa">r</span><span class="s1">'^(.*)_p\d+$'</span> <span class="p">,</span> <span class="n">name</span> <span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">match</span><span class="p">:</span>
+        <span class="n">candidates</span><span class="o">.</span><span class="n">append</span><span class="p">(</span> <span class="n">match</span><span class="o">.</span><span class="n">group</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span> <span class="p">)</span>
+
+    <span class="k">for</span> <span class="n">prefix</span> <span class="ow">in</span> <span class="n">candidates</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span> <span class="n">prefix</span> <span class="o">+</span> <span class="s1">'_p0.h5'</span> <span class="p">):</span>
+            <span class="k">return</span> <span class="n">prefix</span> <span class="p">,</span> <span class="nb">len</span><span class="p">(</span> <span class="n">findPartitionFiles</span><span class="p">(</span> <span class="n">prefix</span> <span class="p">)</span> <span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">name</span> <span class="o">+</span> <span class="s1">'.h5'</span> <span class="p">,</span> <span class="mi">0</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  ParallelOscar</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<div class="viewcode-block" id="ParallelOscar">
+<a class="viewcode-back" href="../../api.html#oscar.parallel.ParallelOscar">[docs]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">ParallelOscar</span><span class="p">(</span> <span class="n">oscar</span> <span class="p">):</span>
+
+<span class="w">    </span><span class="sd">'''</span>
+<span class="sd">    Read the partition files of a parallel simulation as one merged model.</span>
+
+<span class="sd">    Nodes are matched on their global node IDs and elements on their global</span>
+<span class="sd">    element IDs. An element that appears in more than one partition (a ghost</span>
+<span class="sd">    or overlap element) is kept once, from the lowest rank. Merged elements</span>
+<span class="sd">    are ordered by element ID and merged nodes by node ID.</span>
+
+<span class="sd">    Node fields are combined at partition boundaries by weighting each</span>
+<span class="sd">    partition's value by the number of its elements that contain the node.</span>
+<span class="sd">    This reproduces a serial run when the solver averages element</span>
+<span class="sd">    contributions to nodes with equal weights. Fields that are already</span>
+<span class="sd">    continuous, such as displacements, are unchanged.</span>
+
+<span class="sd">    Node and element groups are merged over all partitions. As in a single</span>
+<span class="sd">    file, they hold 0-based indices, here into the merged nodes and elements.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        prefix (str): Name of the simulation: ``simulation``,</span>
+<span class="sd">            ``simulation.h5`` or ``simulation_p0.h5``.</span>
+<span class="sd">        verbose (bool, optional): Print informational messages.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        FileNotFoundError: If there are no partition files.</span>
+<span class="sd">        ValueError: If partitions are missing or do not have the same number</span>
+<span class="sd">            of cycles.</span>
+
+<span class="sd">    Examples:</span>
+<span class="sd">        &gt;&gt;&gt; with ParallelOscar('simulation') as model:</span>
+<span class="sd">        ...     print(model.nProc, model.nodeCount(), model.elemCount())</span>
+<span class="sd">        ...     model.saveAsVTU(cycles=[1, 2])</span>
+<span class="sd">    '''</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">prefix</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">,</span> <span class="n">verbose</span> <span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span> <span class="p">):</span>
+
+        <span class="n">name</span><span class="p">,</span> <span class="n">nProc</span> <span class="o">=</span> <span class="n">detectInput</span><span class="p">(</span> <span class="n">prefix</span> <span class="p">)</span>
+
+        <span class="k">if</span> <span class="n">nProc</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">FileNotFoundError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"No partition files '</span><span class="si">{</span><span class="n">name</span><span class="p">[:</span><span class="o">-</span><span class="mi">3</span><span class="p">]</span><span class="si">}</span><span class="s2">_p&lt;k&gt;.h5' found."</span><span class="p">)</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">files</span>   <span class="o">=</span> <span class="n">findPartitionFiles</span><span class="p">(</span> <span class="n">name</span> <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">parts</span>   <span class="o">=</span> <span class="p">[</span> <span class="n">oscar</span><span class="p">(</span> <span class="n">fileName</span> <span class="p">)</span> <span class="k">for</span> <span class="n">fileName</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">files</span> <span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">nProc</span>   <span class="o">=</span> <span class="nb">len</span><span class="p">(</span> <span class="bp">self</span><span class="o">.</span><span class="n">parts</span> <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">verbose</span> <span class="o">=</span> <span class="n">verbose</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">f</span>       <span class="o">=</span> <span class="kc">None</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">prefix</span>  <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">basename</span><span class="p">(</span> <span class="n">name</span> <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">fileDir</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">dirname</span><span class="p">(</span> <span class="n">name</span> <span class="p">)</span>
+
+        <span class="n">counts</span> <span class="o">=</span> <span class="p">{</span> <span class="nb">int</span><span class="p">(</span> <span class="n">part</span><span class="o">.</span><span class="n">cycleCount</span> <span class="p">)</span> <span class="k">for</span> <span class="n">part</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">parts</span> <span class="p">}</span>
+
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span> <span class="n">counts</span> <span class="p">)</span> <span class="o">!=</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Partitions of '</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">' have different numbers "</span>
+                             <span class="sa">f</span><span class="s2">"of cycles: </span><span class="si">{</span><span class="nb">sorted</span><span class="p">(</span><span class="n">counts</span><span class="p">)</span><span class="si">}</span><span class="s2">."</span><span class="p">)</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">cycleCount</span> <span class="o">=</span> <span class="n">counts</span><span class="o">.</span><span class="n">pop</span><span class="p">()</span>
+
+        <span class="c1"># The mesh is merged once if every partition stores it at file level,</span>
+        <span class="c1"># otherwise again in every cycle.</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">_staticMesh</span> <span class="o">=</span> <span class="nb">all</span><span class="p">(</span> <span class="s1">'nodes'</span> <span class="ow">in</span> <span class="n">part</span><span class="o">.</span><span class="n">f</span> <span class="ow">and</span> <span class="s1">'elements'</span> <span class="ow">in</span> <span class="n">part</span><span class="o">.</span><span class="n">f</span>
+                                <span class="k">for</span> <span class="n">part</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">parts</span> <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_meshBuilt</span>  <span class="o">=</span> <span class="kc">False</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">setCycle</span><span class="p">(</span> <span class="mi">1</span> <span class="p">)</span>
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<div class="viewcode-block" id="ParallelOscar.close">
+<a class="viewcode-back" href="../../api.html#oscar.parallel.ParallelOscar.close">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">close</span><span class="p">(</span> <span class="bp">self</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Close all partition files."""</span>
+
+        <span class="k">for</span> <span class="n">part</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">parts</span><span class="p">:</span>
+            <span class="n">part</span><span class="o">.</span><span class="n">close</span><span class="p">()</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__str__</span><span class="p">(</span> <span class="bp">self</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+        <span class="k">return</span> <span class="p">(</span> <span class="s2">"Parallel file set with </span><span class="si">%d</span><span class="s2"> partitions and </span><span class="si">%d</span><span class="s2"> datasets (cycles)."</span>
+                 <span class="o">%</span> <span class="p">(</span> <span class="bp">self</span><span class="o">.</span><span class="n">nProc</span> <span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">cycleCount</span> <span class="p">)</span> <span class="p">)</span>
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<div class="viewcode-block" id="ParallelOscar.setCycle">
+<a class="viewcode-back" href="../../api.html#oscar.parallel.ParallelOscar.setCycle">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">setCycle</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">iCyc</span> <span class="p">:</span> <span class="nb">int</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Set the active cycle in all partitions and merge its mesh."""</span>
+
+        <span class="k">for</span> <span class="n">part</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">parts</span><span class="p">:</span>
+            <span class="n">part</span><span class="o">.</span><span class="n">setCycle</span><span class="p">(</span> <span class="n">iCyc</span> <span class="p">)</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">cycle</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span> <span class="n">iCyc</span> <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">data</span>  <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">parts</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">data</span>
+
+        <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span> <span class="bp">self</span><span class="o">.</span><span class="n">_staticMesh</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">_meshBuilt</span> <span class="p">):</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_mergeMesh</span><span class="p">()</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">_nodeCache</span> <span class="o">=</span> <span class="p">{}</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_elemCache</span> <span class="o">=</span> <span class="p">{}</span>
+
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">verbose</span><span class="p">:</span>
+            <span class="nb">print</span><span class="p">(</span><span class="s2">"opened cycle </span><span class="si">%d</span><span class="s2"> in </span><span class="si">%d</span><span class="s2"> partitions."</span> <span class="o">%</span> <span class="p">(</span> <span class="bp">self</span><span class="o">.</span><span class="n">cycle</span> <span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">nProc</span> <span class="p">))</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_mergeMesh</span><span class="p">(</span> <span class="bp">self</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Merge the nodes and elements of the active cycle."""</span>
+
+        <span class="n">parts</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">parts</span>
+
+        <span class="c1"># -- Nodes: one merged node per global node ID.</span>
+
+        <span class="n">localIDs</span>   <span class="o">=</span> <span class="p">[</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="n">part</span><span class="o">.</span><span class="n">getNodeIDs</span><span class="p">()</span> <span class="p">)</span> <span class="k">for</span> <span class="n">part</span> <span class="ow">in</span> <span class="n">parts</span> <span class="p">]</span>
+        <span class="n">sizes</span>      <span class="o">=</span> <span class="p">[</span> <span class="nb">len</span><span class="p">(</span><span class="n">ids</span><span class="p">)</span> <span class="k">for</span> <span class="n">ids</span> <span class="ow">in</span> <span class="n">localIDs</span> <span class="p">]</span>
+        <span class="n">uniq</span><span class="p">,</span> <span class="n">inv</span>  <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span> <span class="n">localIDs</span> <span class="p">)</span> <span class="p">,</span> <span class="n">return_inverse</span><span class="o">=</span><span class="kc">True</span> <span class="p">)</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">nodeIDs</span>      <span class="o">=</span> <span class="n">uniq</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">localToGlobal</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">split</span><span class="p">(</span> <span class="n">inv</span> <span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span> <span class="n">sizes</span> <span class="p">)[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">nRanks</span>       <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">bincount</span><span class="p">(</span> <span class="n">inv</span> <span class="p">,</span> <span class="n">minlength</span><span class="o">=</span><span class="nb">len</span><span class="p">(</span><span class="n">uniq</span><span class="p">)</span> <span class="p">)</span>
+
+        <span class="n">nNodes</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span> <span class="n">uniq</span> <span class="p">)</span>
+        <span class="n">coords</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="n">assigned</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span> <span class="n">nNodes</span> <span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">bool</span> <span class="p">)</span>
+        <span class="n">maxDiff</span>  <span class="o">=</span> <span class="mf">0.0</span>
+
+        <span class="k">for</span> <span class="n">part</span><span class="p">,</span> <span class="n">g</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span> <span class="n">parts</span> <span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">localToGlobal</span> <span class="p">):</span>
+            <span class="n">crd</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="n">part</span><span class="o">.</span><span class="n">getCoords</span><span class="p">()</span> <span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float64</span> <span class="p">)</span>
+
+            <span class="k">if</span> <span class="n">coords</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">coords</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span> <span class="p">(</span> <span class="n">nNodes</span> <span class="p">,</span> <span class="n">crd</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="p">)</span> <span class="p">)</span>
+
+            <span class="n">shared</span> <span class="o">=</span> <span class="n">assigned</span><span class="p">[</span><span class="n">g</span><span class="p">]</span>
+
+            <span class="k">if</span> <span class="n">shared</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+                <span class="n">maxDiff</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span> <span class="n">maxDiff</span> <span class="p">,</span> <span class="nb">float</span><span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span> <span class="n">coords</span><span class="p">[</span><span class="n">g</span><span class="p">[</span><span class="n">shared</span><span class="p">]]</span> <span class="o">-</span> <span class="n">crd</span><span class="p">[</span><span class="n">shared</span><span class="p">]</span> <span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span> <span class="p">)</span> <span class="p">)</span>
+
+            <span class="n">coords</span><span class="p">[</span><span class="n">g</span><span class="p">]</span>   <span class="o">=</span> <span class="n">crd</span>
+            <span class="n">assigned</span><span class="p">[</span><span class="n">g</span><span class="p">]</span> <span class="o">=</span> <span class="kc">True</span>
+
+        <span class="n">scale</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span> <span class="mf">1.0</span> <span class="p">,</span> <span class="nb">float</span><span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span> <span class="n">coords</span> <span class="p">)</span><span class="o">.</span><span class="n">max</span><span class="p">()</span> <span class="p">)</span> <span class="p">)</span> <span class="k">if</span> <span class="n">nNodes</span> <span class="k">else</span> <span class="mf">1.0</span>
+
+        <span class="k">if</span> <span class="n">maxDiff</span> <span class="o">&gt;</span> <span class="mf">1e-8</span> <span class="o">*</span> <span class="n">scale</span><span class="p">:</span>
+            <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Coordinates of shared nodes differ between partitions "</span>
+                          <span class="sa">f</span><span class="s2">"by up to </span><span class="si">{</span><span class="n">maxDiff</span><span class="si">:</span><span class="s2">.3e</span><span class="si">}</span><span class="s2">."</span><span class="p">)</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">coordinates</span> <span class="o">=</span> <span class="n">coords</span>
+
+        <span class="c1"># -- Elements: one merged element per global element ID, from the</span>
+        <span class="c1">#    lowest rank that holds it, ordered by element ID.</span>
+
+        <span class="n">elemIDs</span>  <span class="o">=</span> <span class="p">[</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="n">part</span><span class="o">.</span><span class="n">getElemIDs</span><span class="p">()</span> <span class="p">)</span> <span class="k">for</span> <span class="n">part</span> <span class="ow">in</span> <span class="n">parts</span> <span class="p">]</span>
+        <span class="n">nElems</span>   <span class="o">=</span> <span class="p">[</span> <span class="nb">len</span><span class="p">(</span><span class="n">ids</span><span class="p">)</span> <span class="k">for</span> <span class="n">ids</span> <span class="ow">in</span> <span class="n">elemIDs</span> <span class="p">]</span>
+
+        <span class="n">elemRank</span>  <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span> <span class="p">[</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span> <span class="n">n</span> <span class="p">,</span> <span class="n">k</span> <span class="p">)</span> <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">n</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">nElems</span><span class="p">)</span> <span class="p">]</span> <span class="p">)</span>
+        <span class="n">elemLocal</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span> <span class="p">[</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span> <span class="n">n</span> <span class="p">)</span> <span class="k">for</span> <span class="n">n</span> <span class="ow">in</span> <span class="n">nElems</span> <span class="p">]</span> <span class="p">)</span>
+
+        <span class="n">uniqE</span><span class="p">,</span> <span class="n">first</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span> <span class="n">elemIDs</span> <span class="p">)</span> <span class="p">,</span> <span class="n">return_index</span><span class="o">=</span><span class="kc">True</span> <span class="p">)</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">elementIDs</span>    <span class="o">=</span> <span class="n">uniqE</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">elemPartition</span> <span class="o">=</span> <span class="n">elemRank</span><span class="p">[</span><span class="n">first</span><span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">elemLocal</span>     <span class="o">=</span> <span class="n">elemLocal</span><span class="p">[</span><span class="n">first</span><span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_elemSelect</span>   <span class="o">=</span> <span class="n">first</span>
+
+        <span class="c1"># Map every local element, also a dropped duplicate, on its merged element.</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">localElemToMerged</span> <span class="o">=</span> <span class="p">[</span> <span class="n">np</span><span class="o">.</span><span class="n">searchsorted</span><span class="p">(</span> <span class="n">uniqE</span> <span class="p">,</span> <span class="n">ids</span> <span class="p">)</span> <span class="k">for</span> <span class="n">ids</span> <span class="ow">in</span> <span class="n">elemIDs</span> <span class="p">]</span>
+
+        <span class="c1"># Connectivity in merged node indices.</span>
+
+        <span class="n">globalConn</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="n">starts</span>     <span class="o">=</span> <span class="p">[]</span>
+        <span class="n">lengths</span>    <span class="o">=</span> <span class="p">[]</span>
+        <span class="n">connStart</span>  <span class="o">=</span> <span class="mi">0</span>
+
+        <span class="k">for</span> <span class="n">part</span><span class="p">,</span> <span class="n">g</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span> <span class="n">parts</span> <span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">localToGlobal</span> <span class="p">):</span>
+            <span class="n">conn</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="n">part</span><span class="o">.</span><span class="n">connectivity</span> <span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span> <span class="p">)</span>
+            <span class="n">off</span>  <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span> <span class="p">(</span> <span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="n">part</span><span class="o">.</span><span class="n">offsets</span> <span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span> <span class="p">)</span> <span class="p">)</span> <span class="p">)</span>
+
+            <span class="n">globalConn</span><span class="o">.</span><span class="n">append</span><span class="p">(</span> <span class="n">g</span><span class="p">[</span><span class="n">conn</span><span class="p">]</span> <span class="p">)</span>
+            <span class="n">starts</span><span class="o">.</span><span class="n">append</span>    <span class="p">(</span> <span class="n">connStart</span> <span class="o">+</span> <span class="n">off</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="p">)</span>
+            <span class="n">lengths</span><span class="o">.</span><span class="n">append</span>   <span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">diff</span><span class="p">(</span> <span class="n">off</span> <span class="p">)</span> <span class="p">)</span>
+            <span class="n">connStart</span> <span class="o">+=</span> <span class="nb">len</span><span class="p">(</span> <span class="n">conn</span> <span class="p">)</span>
+
+        <span class="n">globalConn</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span> <span class="n">globalConn</span> <span class="p">)</span>
+        <span class="n">starts</span>     <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span> <span class="n">starts</span> <span class="p">)[</span><span class="n">first</span><span class="p">]</span>
+        <span class="n">lengths</span>    <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span> <span class="n">lengths</span> <span class="p">)[</span><span class="n">first</span><span class="p">]</span>
+
+        <span class="n">offsets</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span> <span class="n">lengths</span> <span class="p">)</span>
+        <span class="n">gather</span>  <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">repeat</span><span class="p">(</span> <span class="n">starts</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span> <span class="p">(</span> <span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="p">,</span> <span class="n">offsets</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="p">)</span> <span class="p">)</span> <span class="p">,</span> <span class="n">lengths</span> <span class="p">)</span> <span class="o">+</span> \
+                  <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span> <span class="n">offsets</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">offsets</span><span class="p">)</span> <span class="k">else</span> <span class="mi">0</span> <span class="p">)</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">connectivity</span> <span class="o">=</span> <span class="n">globalConn</span><span class="p">[</span><span class="n">gather</span><span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">offsets</span>      <span class="o">=</span> <span class="n">offsets</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">familyIDs</span>    <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span> <span class="p">[</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="n">part</span><span class="o">.</span><span class="n">familyIDs</span> <span class="p">)</span> <span class="k">for</span> <span class="n">part</span> <span class="ow">in</span> <span class="n">parts</span> <span class="p">]</span> <span class="p">)[</span><span class="n">first</span><span class="p">]</span>
+
+        <span class="c1"># -- Weight of each local node: the number of kept elements of its</span>
+        <span class="c1">#    partition that contain it.</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">kept</span>    <span class="o">=</span> <span class="p">[]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">weights</span> <span class="o">=</span> <span class="p">[]</span>
+
+        <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">part</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span> <span class="n">parts</span> <span class="p">):</span>
+            <span class="n">kept</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span> <span class="n">nElems</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">bool</span> <span class="p">)</span>
+            <span class="n">kept</span><span class="p">[</span> <span class="bp">self</span><span class="o">.</span><span class="n">elemLocal</span><span class="p">[</span> <span class="bp">self</span><span class="o">.</span><span class="n">elemPartition</span> <span class="o">==</span> <span class="n">k</span> <span class="p">]</span> <span class="p">]</span> <span class="o">=</span> <span class="kc">True</span>
+
+            <span class="n">off</span>  <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span> <span class="p">(</span> <span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="n">part</span><span class="o">.</span><span class="n">offsets</span> <span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span> <span class="p">)</span> <span class="p">)</span> <span class="p">)</span>
+            <span class="n">conn</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="n">part</span><span class="o">.</span><span class="n">connectivity</span> <span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span> <span class="p">)</span>
+            <span class="n">owner</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">repeat</span><span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span> <span class="n">nElems</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="p">)</span> <span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">diff</span><span class="p">(</span> <span class="n">off</span> <span class="p">)</span> <span class="p">)</span>
+
+            <span class="bp">self</span><span class="o">.</span><span class="n">kept</span><span class="o">.</span><span class="n">append</span>   <span class="p">(</span> <span class="n">kept</span> <span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">weights</span><span class="o">.</span><span class="n">append</span><span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">bincount</span><span class="p">(</span> <span class="n">conn</span><span class="p">[</span> <span class="n">kept</span><span class="p">[</span><span class="n">owner</span><span class="p">]</span> <span class="p">]</span> <span class="p">,</span> <span class="n">minlength</span><span class="o">=</span><span class="n">sizes</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="nb">float</span><span class="p">)</span> <span class="p">)</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">_meshBuilt</span> <span class="o">=</span> <span class="kc">True</span>
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  Node data</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">nodeDataSets</span><span class="p">(</span> <span class="bp">self</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Names of the node fields in any partition."""</span>
+
+        <span class="k">return</span> <span class="nb">sorted</span><span class="p">(</span> <span class="p">{</span> <span class="n">label</span> <span class="k">for</span> <span class="n">part</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">parts</span> <span class="k">for</span> <span class="n">label</span> <span class="ow">in</span> <span class="n">part</span><span class="o">.</span><span class="n">nodeDataSets</span><span class="p">()</span> <span class="p">}</span> <span class="p">)</span>
+
+<div class="viewcode-block" id="ParallelOscar.getNodeData">
+<a class="viewcode-back" href="../../api.html#oscar.parallel.ParallelOscar.getNodeData">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getNodeData</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">label</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">,</span> <span class="n">nodeID</span> <span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span> <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Merged values of a node field.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            label (str): Name of the field.</span>
+<span class="sd">            nodeID (int or list, optional): Merged node index or indices; -1</span>
+<span class="sd">                (default) for all nodes.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            numpy.ndarray: Field values.</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            KeyError: If no partition has the field.</span>
+<span class="sd">        """</span>
+
+        <span class="k">if</span> <span class="n">label</span> <span class="ow">not</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_nodeCache</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_nodeCache</span><span class="p">[</span><span class="n">label</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_mergeNodeField</span><span class="p">(</span> <span class="n">label</span> <span class="p">)</span>
+
+        <span class="n">data</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_nodeCache</span><span class="p">[</span><span class="n">label</span><span class="p">]</span>
+
+        <span class="k">return</span> <span class="n">data</span> <span class="k">if</span> <span class="n">_selectsAll</span><span class="p">(</span> <span class="n">nodeID</span> <span class="p">)</span> <span class="k">else</span> <span class="n">data</span><span class="p">[</span><span class="n">nodeID</span><span class="p">]</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_mergeNodeField</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">label</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">):</span>
+
+        <span class="n">nNodes</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span> <span class="bp">self</span><span class="o">.</span><span class="n">nodeIDs</span> <span class="p">)</span>
+        <span class="n">values</span> <span class="o">=</span> <span class="p">[]</span>
+
+        <span class="k">for</span> <span class="n">part</span><span class="p">,</span> <span class="n">g</span><span class="p">,</span> <span class="n">w</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span> <span class="bp">self</span><span class="o">.</span><span class="n">parts</span> <span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">localToGlobal</span> <span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">weights</span> <span class="p">):</span>
+            <span class="k">if</span> <span class="n">label</span> <span class="ow">in</span> <span class="n">part</span><span class="o">.</span><span class="n">nodeDataSets</span><span class="p">():</span>
+                <span class="n">values</span><span class="o">.</span><span class="n">append</span><span class="p">(</span> <span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="n">part</span><span class="o">.</span><span class="n">getNodeData</span><span class="p">(</span> <span class="n">label</span> <span class="p">)</span> <span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float64</span> <span class="p">)</span> <span class="p">,</span> <span class="n">g</span> <span class="p">,</span> <span class="n">w</span> <span class="p">)</span> <span class="p">)</span>
+
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">values</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">KeyError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Node field '</span><span class="si">{</span><span class="n">label</span><span class="si">}</span><span class="s2">' not found in any partition."</span><span class="p">)</span>
+
+        <span class="n">shape</span> <span class="o">=</span> <span class="p">(</span> <span class="n">nNodes</span> <span class="p">,</span> <span class="p">)</span> <span class="o">+</span> <span class="n">values</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">:]</span>
+
+        <span class="n">total</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span> <span class="n">shape</span> <span class="p">)</span>
+        <span class="n">wsum</span>  <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span> <span class="n">nNodes</span> <span class="p">)</span>
+        <span class="n">plain</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span> <span class="n">shape</span> <span class="p">)</span>
+        <span class="n">count</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span> <span class="n">nNodes</span> <span class="p">)</span>
+
+        <span class="k">for</span> <span class="n">data</span><span class="p">,</span> <span class="n">g</span><span class="p">,</span> <span class="n">w</span> <span class="ow">in</span> <span class="n">values</span><span class="p">:</span>
+            <span class="n">wd</span> <span class="o">=</span> <span class="n">data</span> <span class="o">*</span> <span class="p">(</span> <span class="n">w</span> <span class="k">if</span> <span class="n">data</span><span class="o">.</span><span class="n">ndim</span> <span class="o">==</span> <span class="mi">1</span> <span class="k">else</span> <span class="n">w</span><span class="p">[:,</span><span class="kc">None</span><span class="p">]</span> <span class="p">)</span>
+            <span class="n">np</span><span class="o">.</span><span class="n">add</span><span class="o">.</span><span class="n">at</span><span class="p">(</span> <span class="n">total</span> <span class="p">,</span> <span class="n">g</span> <span class="p">,</span> <span class="n">wd</span> <span class="p">)</span>
+            <span class="n">np</span><span class="o">.</span><span class="n">add</span><span class="o">.</span><span class="n">at</span><span class="p">(</span> <span class="n">wsum</span>  <span class="p">,</span> <span class="n">g</span> <span class="p">,</span> <span class="n">w</span>  <span class="p">)</span>
+            <span class="n">np</span><span class="o">.</span><span class="n">add</span><span class="o">.</span><span class="n">at</span><span class="p">(</span> <span class="n">plain</span> <span class="p">,</span> <span class="n">g</span> <span class="p">,</span> <span class="n">data</span> <span class="p">)</span>
+            <span class="n">np</span><span class="o">.</span><span class="n">add</span><span class="o">.</span><span class="n">at</span><span class="p">(</span> <span class="n">count</span> <span class="p">,</span> <span class="n">g</span> <span class="p">,</span> <span class="mf">1.0</span> <span class="p">)</span>
+
+        <span class="c1"># Nodes that are not part of any element fall back to a plain mean.</span>
+
+        <span class="n">weighted</span> <span class="o">=</span> <span class="n">wsum</span> <span class="o">&gt;</span> <span class="mi">0</span>
+        <span class="n">result</span>   <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span> <span class="n">shape</span> <span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span> <span class="p">)</span>
+        <span class="n">expand</span>   <span class="o">=</span> <span class="p">(</span> <span class="k">lambda</span> <span class="n">a</span> <span class="p">:</span> <span class="n">a</span> <span class="p">)</span> <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">shape</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span> <span class="k">else</span> <span class="p">(</span> <span class="k">lambda</span> <span class="n">a</span> <span class="p">:</span> <span class="n">a</span><span class="p">[:,</span><span class="kc">None</span><span class="p">]</span> <span class="p">)</span>
+
+        <span class="n">result</span><span class="p">[</span><span class="n">weighted</span><span class="p">]</span>  <span class="o">=</span> <span class="n">total</span><span class="p">[</span><span class="n">weighted</span><span class="p">]</span> <span class="o">/</span> <span class="n">expand</span><span class="p">(</span> <span class="n">wsum</span><span class="p">[</span><span class="n">weighted</span><span class="p">]</span> <span class="p">)</span>
+        <span class="n">present</span>           <span class="o">=</span> <span class="o">~</span><span class="n">weighted</span> <span class="o">&amp;</span> <span class="p">(</span> <span class="n">count</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="p">)</span>
+        <span class="n">result</span><span class="p">[</span><span class="n">present</span><span class="p">]</span>   <span class="o">=</span> <span class="n">plain</span><span class="p">[</span><span class="n">present</span><span class="p">]</span> <span class="o">/</span> <span class="n">expand</span><span class="p">(</span> <span class="n">count</span><span class="p">[</span><span class="n">present</span><span class="p">]</span> <span class="p">)</span>
+
+        <span class="k">return</span> <span class="n">result</span>
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  Element data</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">elemDataSets</span><span class="p">(</span> <span class="bp">self</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Names of the element fields in any partition."""</span>
+
+        <span class="k">return</span> <span class="nb">sorted</span><span class="p">(</span> <span class="p">{</span> <span class="n">label</span> <span class="k">for</span> <span class="n">part</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">parts</span> <span class="k">for</span> <span class="n">label</span> <span class="ow">in</span> <span class="n">part</span><span class="o">.</span><span class="n">elemDataSets</span><span class="p">()</span> <span class="p">}</span> <span class="p">)</span>
+
+<div class="viewcode-block" id="ParallelOscar.getElemData">
+<a class="viewcode-back" href="../../api.html#oscar.parallel.ParallelOscar.getElemData">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getElemData</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">label</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">,</span> <span class="n">elemID</span> <span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span> <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Values of an element field for the merged elements.</span>
+
+<span class="sd">        Partitions without the field contribute NaN values.</span>
+<span class="sd">        """</span>
+
+        <span class="k">if</span> <span class="n">label</span> <span class="ow">not</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_elemCache</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_elemCache</span><span class="p">[</span><span class="n">label</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_mergeElemField</span><span class="p">(</span> <span class="n">label</span> <span class="p">)</span>
+
+        <span class="n">data</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_elemCache</span><span class="p">[</span><span class="n">label</span><span class="p">]</span>
+
+        <span class="k">return</span> <span class="n">data</span> <span class="k">if</span> <span class="n">_selectsAll</span><span class="p">(</span> <span class="n">elemID</span> <span class="p">)</span> <span class="k">else</span> <span class="n">data</span><span class="p">[</span><span class="n">elemID</span><span class="p">]</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_mergeElemField</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">label</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">):</span>
+
+        <span class="n">chunks</span> <span class="o">=</span> <span class="p">[</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="n">part</span><span class="o">.</span><span class="n">getElemData</span><span class="p">(</span> <span class="n">label</span> <span class="p">)</span> <span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float64</span> <span class="p">)</span>
+                   <span class="k">if</span> <span class="n">label</span> <span class="ow">in</span> <span class="n">part</span><span class="o">.</span><span class="n">elemDataSets</span><span class="p">()</span> <span class="k">else</span> <span class="kc">None</span> <span class="k">for</span> <span class="n">part</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">parts</span> <span class="p">]</span>
+
+        <span class="n">known</span> <span class="o">=</span> <span class="p">[</span> <span class="n">c</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">chunks</span> <span class="k">if</span> <span class="n">c</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="p">]</span>
+
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">known</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">KeyError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Element field '</span><span class="si">{</span><span class="n">label</span><span class="si">}</span><span class="s2">' not found in any partition."</span><span class="p">)</span>
+
+        <span class="n">tail</span> <span class="o">=</span> <span class="n">known</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">:]</span>
+
+        <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">part</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span> <span class="bp">self</span><span class="o">.</span><span class="n">parts</span> <span class="p">):</span>
+            <span class="k">if</span> <span class="n">chunks</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">chunks</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span> <span class="p">(</span> <span class="nb">len</span><span class="p">(</span> <span class="bp">self</span><span class="o">.</span><span class="n">kept</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="p">)</span> <span class="p">,</span> <span class="p">)</span> <span class="o">+</span> <span class="n">tail</span> <span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span> <span class="p">)</span>
+
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span> <span class="n">chunks</span> <span class="p">)[</span> <span class="bp">self</span><span class="o">.</span><span class="n">_elemSelect</span> <span class="p">]</span>
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  IDs and groups</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">getNodeIDs</span><span class="p">(</span> <span class="bp">self</span> <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Global node IDs of the merged nodes."""</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">nodeIDs</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">getElemIDs</span><span class="p">(</span> <span class="bp">self</span> <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Global element IDs of the merged elements."""</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">elementIDs</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">getNodeIndex</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">nodeID</span> <span class="p">:</span> <span class="nb">int</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Merged index of a global node ID."""</span>
+        <span class="k">return</span> <span class="n">_indexOf</span><span class="p">(</span> <span class="bp">self</span><span class="o">.</span><span class="n">nodeIDs</span> <span class="p">,</span> <span class="n">nodeID</span> <span class="p">,</span> <span class="s2">"node"</span> <span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">getElemIndex</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">elemID</span> <span class="p">:</span> <span class="nb">int</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Merged index of a global element ID."""</span>
+        <span class="k">return</span> <span class="n">_indexOf</span><span class="p">(</span> <span class="bp">self</span><span class="o">.</span><span class="n">elementIDs</span> <span class="p">,</span> <span class="n">elemID</span> <span class="p">,</span> <span class="s2">"element"</span> <span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">getElemGroupNames</span><span class="p">(</span> <span class="bp">self</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Names of the element groups in any partition."""</span>
+        <span class="k">return</span> <span class="nb">sorted</span><span class="p">(</span> <span class="p">{</span> <span class="n">name</span> <span class="k">for</span> <span class="n">part</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">parts</span> <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">part</span><span class="o">.</span><span class="n">getElemGroupNames</span><span class="p">()</span> <span class="p">}</span> <span class="p">)</span>
+
+<div class="viewcode-block" id="ParallelOscar.getElemGroup">
+<a class="viewcode-back" href="../../api.html#oscar.parallel.ParallelOscar.getElemGroup">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getElemGroup</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">name</span> <span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"all"</span> <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Merged element indices of an element group ('all' for all elements)."""</span>
+
+        <span class="k">if</span> <span class="n">name</span> <span class="o">==</span> <span class="s2">"all"</span><span class="p">:</span>
+            <span class="k">return</span> <span class="nb">list</span><span class="p">(</span> <span class="nb">range</span><span class="p">(</span> <span class="bp">self</span><span class="o">.</span><span class="n">elemCount</span><span class="p">()</span> <span class="p">)</span> <span class="p">)</span>
+
+        <span class="n">members</span> <span class="o">=</span> <span class="p">[</span> <span class="bp">self</span><span class="o">.</span><span class="n">localElemToMerged</span><span class="p">[</span><span class="n">k</span><span class="p">][</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="n">part</span><span class="o">.</span><span class="n">getElemGroup</span><span class="p">(</span> <span class="n">name</span> <span class="p">)</span> <span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span> <span class="p">)</span> <span class="p">]</span>
+                    <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">part</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span> <span class="bp">self</span><span class="o">.</span><span class="n">parts</span> <span class="p">)</span> <span class="p">]</span>
+
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span> <span class="n">members</span> <span class="p">)</span> <span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">int64</span> <span class="p">)</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">getNodeGroupNames</span><span class="p">(</span> <span class="bp">self</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">"""Names of the node groups in any partition."""</span>
+        <span class="k">return</span> <span class="nb">sorted</span><span class="p">(</span> <span class="p">{</span> <span class="n">name</span> <span class="k">for</span> <span class="n">part</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">parts</span> <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">part</span><span class="o">.</span><span class="n">getNodeGroupNames</span><span class="p">()</span> <span class="p">}</span> <span class="p">)</span>
+
+<div class="viewcode-block" id="ParallelOscar.getNodeGroup">
+<a class="viewcode-back" href="../../api.html#oscar.parallel.ParallelOscar.getNodeGroup">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">getNodeGroup</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">name</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Merged node indices of a node group.</span>
+
+<span class="sd">        Raises:</span>
+<span class="sd">            KeyError: If no partition has the group.</span>
+<span class="sd">        """</span>
+
+        <span class="n">members</span> <span class="o">=</span> <span class="p">[</span> <span class="n">g</span><span class="p">[</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="n">part</span><span class="o">.</span><span class="n">getNodeGroup</span><span class="p">(</span> <span class="n">name</span> <span class="p">)</span> <span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span> <span class="p">)</span> <span class="p">]</span>
+                    <span class="k">for</span> <span class="n">part</span><span class="p">,</span> <span class="n">g</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span> <span class="bp">self</span><span class="o">.</span><span class="n">parts</span> <span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">localToGlobal</span> <span class="p">)</span>
+                    <span class="k">if</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">part</span><span class="o">.</span><span class="n">getNodeGroupNames</span><span class="p">()</span> <span class="p">]</span>
+
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">members</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">KeyError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Node group '</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">' not found in any partition."</span><span class="p">)</span>
+
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">(</span> <span class="n">members</span> <span class="p">)</span> <span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">int64</span> <span class="p">)</span></div>
+
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">getMacroFieldData</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">label</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Macroscopic field data, taken from the first partition."""</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">parts</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">getMacroFieldData</span><span class="p">(</span> <span class="n">label</span> <span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">particleCount</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">particleGroup</span> <span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s1">'all'</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span><span class="s2">"Particles are not supported for parallel files."</span><span class="p">)</span>
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  Extra arrays for VTU output</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_extraNodeData</span><span class="p">(</span> <span class="bp">self</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+        <span class="k">return</span> <span class="p">{</span> <span class="s2">"nodeID"</span> <span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">nodeIDs</span> <span class="p">,</span> <span class="s2">"nRanks"</span> <span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">nRanks</span> <span class="p">}</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_extraElemData</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">elemIDs</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+        <span class="k">return</span> <span class="p">{</span> <span class="s2">"elementID"</span> <span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">elementIDs</span><span class="p">[</span><span class="n">elemIDs</span><span class="p">]</span> <span class="p">,</span>
+                 <span class="s2">"partition"</span> <span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">elemPartition</span><span class="p">[</span><span class="n">elemIDs</span><span class="p">]</span> <span class="p">}</span>
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  Pieces</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<div class="viewcode-block" id="ParallelOscar.buildPieceGrid">
+<a class="viewcode-back" href="../../api.html#oscar.parallel.ParallelOscar.buildPieceGrid">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">buildPieceGrid</span><span class="p">(</span> <span class="bp">self</span> <span class="p">,</span> <span class="n">k</span> <span class="p">:</span> <span class="nb">int</span> <span class="p">,</span> <span class="n">elemGroup</span> <span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s1">'all'</span> <span class="p">,</span> <span class="n">merged</span> <span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span> <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Build the grid of one partition in the active cycle.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            k (int): Rank of the partition.</span>
+<span class="sd">            elemGroup (str, optional): Element group to include ('all' by default).</span>
+<span class="sd">            merged (bool, optional): If True (default), use the merged node</span>
+<span class="sd">                fields, leave out duplicate elements and add global IDs, so</span>
+<span class="sd">                that the pieces fit together without seams. If False, write</span>
+<span class="sd">                the partition as it is stored in its file.</span>
+
+<span class="sd">        Returns:</span>
+<span class="sd">            tuple: ``(grid, elemCount, nSkipped)`` as in ``saveAsVTU``.</span>
+<span class="sd">        """</span>
+
+        <span class="n">part</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">parts</span><span class="p">[</span><span class="n">k</span><span class="p">]</span>
+
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">merged</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">part</span><span class="o">.</span><span class="n">_buildGrid</span><span class="p">(</span> <span class="n">part</span><span class="o">.</span><span class="n">getElemGroup</span><span class="p">(</span> <span class="n">elemGroup</span> <span class="p">)</span> <span class="p">)</span>
+
+        <span class="c1"># Elements of rank k in the merged group, in merged (element ID) order.</span>
+
+        <span class="n">mergedElems</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="bp">self</span><span class="o">.</span><span class="n">getElemGroup</span><span class="p">(</span> <span class="n">elemGroup</span> <span class="p">)</span> <span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span> <span class="p">)</span>
+        <span class="n">mergedElems</span> <span class="o">=</span> <span class="n">mergedElems</span><span class="p">[</span> <span class="bp">self</span><span class="o">.</span><span class="n">elemPartition</span><span class="p">[</span><span class="n">mergedElems</span><span class="p">]</span> <span class="o">==</span> <span class="n">k</span> <span class="p">]</span>
+        <span class="n">localElems</span>  <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">elemLocal</span><span class="p">[</span><span class="n">mergedElems</span><span class="p">]</span>
+
+        <span class="n">g</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">localToGlobal</span><span class="p">[</span><span class="n">k</span><span class="p">]</span>
+
+        <span class="n">nodeData</span> <span class="o">=</span> <span class="p">[</span> <span class="p">(</span> <span class="n">label</span> <span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_paddedNodeData</span><span class="p">(</span> <span class="n">label</span> <span class="p">)[</span><span class="n">g</span><span class="p">]</span> <span class="p">)</span> <span class="k">for</span> <span class="n">label</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">nodeDataSets</span><span class="p">()</span> <span class="p">]</span>
+        <span class="n">nodeData</span><span class="o">.</span><span class="n">append</span><span class="p">(</span> <span class="p">(</span> <span class="s2">"nRanks"</span> <span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">nRanks</span><span class="p">[</span><span class="n">g</span><span class="p">]</span> <span class="p">)</span> <span class="p">)</span>
+
+        <span class="n">elemData</span> <span class="o">=</span> <span class="p">[</span> <span class="p">(</span> <span class="n">label</span> <span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">getElemData</span><span class="p">(</span> <span class="n">label</span> <span class="p">)[</span><span class="n">mergedElems</span><span class="p">]</span> <span class="p">)</span> <span class="k">for</span> <span class="n">label</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">elemDataSets</span><span class="p">()</span> <span class="p">]</span>
+        <span class="n">elemData</span><span class="o">.</span><span class="n">append</span><span class="p">(</span> <span class="p">(</span> <span class="s2">"elementID"</span> <span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">elementIDs</span><span class="p">[</span><span class="n">mergedElems</span><span class="p">]</span> <span class="p">)</span> <span class="p">)</span>
+        <span class="n">elemData</span><span class="o">.</span><span class="n">append</span><span class="p">(</span> <span class="p">(</span> <span class="s2">"partition"</span> <span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span> <span class="nb">len</span><span class="p">(</span> <span class="n">mergedElems</span> <span class="p">)</span> <span class="p">,</span> <span class="n">k</span> <span class="p">)</span> <span class="p">)</span> <span class="p">)</span>
+
+        <span class="n">grid</span><span class="p">,</span> <span class="n">cellsPerElem</span> <span class="o">=</span> <span class="n">assembleGrid</span><span class="p">(</span> <span class="n">part</span><span class="o">.</span><span class="n">getCoords3</span><span class="p">()</span> <span class="p">,</span> <span class="n">part</span><span class="o">.</span><span class="n">connectivity</span> <span class="p">,</span> <span class="n">part</span><span class="o">.</span><span class="n">offsets</span> <span class="p">,</span>
+                                           <span class="n">part</span><span class="o">.</span><span class="n">familyIDs</span> <span class="p">,</span> <span class="n">localElems</span> <span class="p">,</span> <span class="n">part</span><span class="o">.</span><span class="n">rank</span><span class="p">()</span> <span class="p">,</span>
+                                           <span class="n">nodeData</span> <span class="p">,</span> <span class="n">elemData</span> <span class="p">,</span> <span class="n">globalNodeIds</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">nodeIDs</span><span class="p">[</span><span class="n">g</span><span class="p">]</span> <span class="p">)</span>
+
+        <span class="n">elemCount</span><span class="p">,</span> <span class="n">nSkipped</span> <span class="o">=</span> <span class="n">familySummary</span><span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span> <span class="n">part</span><span class="o">.</span><span class="n">familyIDs</span> <span class="p">)[</span><span class="n">localElems</span><span class="p">]</span> <span class="p">,</span> <span class="n">cellsPerElem</span> <span class="p">)</span>
+
+        <span class="k">return</span> <span class="n">grid</span> <span class="p">,</span> <span class="n">elemCount</span> <span class="p">,</span> <span class="n">nSkipped</span></div>
+</div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  Helpers</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_indexOf</span><span class="p">(</span> <span class="n">ids</span> <span class="p">,</span> <span class="n">value</span> <span class="p">,</span> <span class="n">kind</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+
+    <span class="n">i</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span> <span class="n">np</span><span class="o">.</span><span class="n">searchsorted</span><span class="p">(</span> <span class="n">ids</span> <span class="p">,</span> <span class="n">value</span> <span class="p">)</span> <span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">i</span> <span class="o">&gt;=</span> <span class="nb">len</span><span class="p">(</span> <span class="n">ids</span> <span class="p">)</span> <span class="ow">or</span> <span class="n">ids</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">!=</span> <span class="n">value</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">kind</span><span class="si">}</span><span class="s2"> ID </span><span class="si">{</span><span class="n">value</span><span class="si">}</span><span class="s2"> not found."</span><span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">i</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_resolveCycles</span><span class="p">(</span> <span class="n">cycles</span> <span class="p">,</span> <span class="n">cycleCount</span> <span class="p">:</span> <span class="nb">int</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">:</span>
+
+    <span class="k">if</span> <span class="n">cycles</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="p">(</span> <span class="nb">isinstance</span><span class="p">(</span> <span class="n">cycles</span> <span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">)</span> <span class="p">)</span> <span class="ow">and</span> <span class="n">cycles</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span> <span class="p">):</span>
+        <span class="k">return</span> <span class="nb">list</span><span class="p">(</span> <span class="nb">range</span><span class="p">(</span> <span class="mi">1</span> <span class="p">,</span> <span class="n">cycleCount</span> <span class="o">+</span> <span class="mi">1</span> <span class="p">)</span> <span class="p">)</span>
+
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span> <span class="n">cycles</span> <span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">)</span> <span class="p">):</span>
+        <span class="n">cycles</span> <span class="o">=</span> <span class="p">[</span> <span class="n">cycles</span> <span class="p">]</span>
+
+    <span class="n">cycles</span> <span class="o">=</span> <span class="p">[</span> <span class="nb">int</span><span class="p">(</span><span class="n">c</span><span class="p">)</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">cycles</span> <span class="p">]</span>
+    <span class="n">bad</span>    <span class="o">=</span> <span class="p">[</span> <span class="n">c</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">cycles</span> <span class="k">if</span> <span class="n">c</span> <span class="o">&lt;</span> <span class="mi">1</span> <span class="ow">or</span> <span class="n">c</span> <span class="o">&gt;</span> <span class="n">cycleCount</span> <span class="p">]</span>
+
+    <span class="k">if</span> <span class="n">bad</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Cycles </span><span class="si">{</span><span class="n">bad</span><span class="si">}</span><span class="s2"> do not exist; the file has cycles 1 to </span><span class="si">{</span><span class="n">cycleCount</span><span class="si">}</span><span class="s2">."</span><span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">cycles</span>
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#  Conversion</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_convertChunk</span><span class="p">(</span> <span class="n">source</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">,</span> <span class="n">nProc</span> <span class="p">:</span> <span class="nb">int</span> <span class="p">,</span> <span class="n">mode</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">,</span> <span class="n">cycles</span> <span class="p">:</span> <span class="nb">list</span> <span class="p">,</span>
+                   <span class="n">outPrefix</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">,</span> <span class="n">elemGroup</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">,</span> <span class="n">ascii</span> <span class="p">:</span> <span class="nb">bool</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Convert some cycles without writing the PVD file.</span>
+
+<span class="sd">    Runs in the calling process or in a worker process.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        list: The cycles that were written.</span>
+<span class="sd">    """</span>
+
+    <span class="k">if</span> <span class="n">nProc</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">with</span> <span class="n">oscar</span><span class="p">(</span> <span class="n">source</span> <span class="p">)</span> <span class="k">as</span> <span class="n">model</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">model</span><span class="o">.</span><span class="n">saveAsVTU</span><span class="p">(</span> <span class="n">prefix</span><span class="o">=</span><span class="n">outPrefix</span> <span class="p">,</span> <span class="n">cycles</span><span class="o">=</span><span class="n">cycles</span> <span class="p">,</span> <span class="n">elemGroup</span><span class="o">=</span><span class="n">elemGroup</span> <span class="p">,</span>
+                                    <span class="n">ascii</span><span class="o">=</span><span class="n">ascii</span> <span class="p">,</span> <span class="n">pvd</span><span class="o">=</span><span class="kc">False</span> <span class="p">)</span>
+
+    <span class="k">with</span> <span class="n">ParallelOscar</span><span class="p">(</span> <span class="n">source</span> <span class="p">)</span> <span class="k">as</span> <span class="n">model</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">mode</span> <span class="o">==</span> <span class="s2">"merge"</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">model</span><span class="o">.</span><span class="n">saveAsVTU</span><span class="p">(</span> <span class="n">prefix</span><span class="o">=</span><span class="n">outPrefix</span> <span class="p">,</span> <span class="n">cycles</span><span class="o">=</span><span class="n">cycles</span> <span class="p">,</span> <span class="n">elemGroup</span><span class="o">=</span><span class="n">elemGroup</span> <span class="p">,</span>
+                                    <span class="n">ascii</span><span class="o">=</span><span class="n">ascii</span> <span class="p">,</span> <span class="n">pvd</span><span class="o">=</span><span class="kc">False</span> <span class="p">)</span>
+
+        <span class="n">written</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="n">base</span>    <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">basename</span><span class="p">(</span> <span class="n">outPrefix</span> <span class="p">)</span>
+
+        <span class="k">for</span> <span class="n">iCyc</span> <span class="ow">in</span> <span class="n">cycles</span><span class="p">:</span>
+            <span class="n">model</span><span class="o">.</span><span class="n">setCycle</span><span class="p">(</span> <span class="n">iCyc</span> <span class="p">)</span>
+
+            <span class="n">pieces</span> <span class="o">=</span> <span class="p">[</span> <span class="n">model</span><span class="o">.</span><span class="n">buildPieceGrid</span><span class="p">(</span> <span class="n">k</span> <span class="p">,</span> <span class="n">elemGroup</span> <span class="p">,</span> <span class="n">merged</span> <span class="o">=</span> <span class="p">(</span> <span class="n">mode</span> <span class="o">==</span> <span class="s2">"pvtu"</span> <span class="p">)</span> <span class="p">)</span>
+                       <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span> <span class="n">model</span><span class="o">.</span><span class="n">nProc</span> <span class="p">)</span> <span class="p">]</span>
+
+            <span class="k">if</span> <span class="nb">sum</span><span class="p">(</span> <span class="n">grid</span><span class="o">.</span><span class="n">GetNumberOfCells</span><span class="p">()</span> <span class="k">for</span> <span class="n">grid</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">_</span> <span class="ow">in</span> <span class="n">pieces</span> <span class="p">)</span> <span class="o">==</span> <span class="mi">0</span> <span class="ow">and</span> \
+               <span class="nb">len</span><span class="p">(</span> <span class="n">model</span><span class="o">.</span><span class="n">getElemGroup</span><span class="p">(</span> <span class="n">elemGroup</span> <span class="p">)</span> <span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+                <span class="k">continue</span>
+
+            <span class="n">elemCount</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span> <span class="p">[</span> <span class="n">count</span> <span class="k">for</span> <span class="n">_</span><span class="p">,</span> <span class="n">count</span><span class="p">,</span> <span class="n">_</span> <span class="ow">in</span> <span class="n">pieces</span> <span class="p">]</span> <span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span> <span class="p">)</span><span class="o">.</span><span class="n">tolist</span><span class="p">()</span>
+            <span class="n">printSummary</span><span class="p">(</span> <span class="n">elemCount</span> <span class="p">,</span> <span class="nb">sum</span><span class="p">(</span> <span class="n">skipped</span> <span class="k">for</span> <span class="n">_</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">skipped</span> <span class="ow">in</span> <span class="n">pieces</span> <span class="p">)</span> <span class="p">)</span>
+
+            <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="p">(</span> <span class="n">grid</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">_</span> <span class="p">)</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span> <span class="n">pieces</span> <span class="p">):</span>
+                <span class="n">writeGrid</span><span class="p">(</span> <span class="n">grid</span> <span class="p">,</span> <span class="n">PVDfileName</span><span class="p">(</span> <span class="n">outPrefix</span> <span class="p">,</span> <span class="n">iCyc</span> <span class="p">,</span> <span class="n">k</span> <span class="p">)</span> <span class="p">,</span> <span class="n">ascii</span><span class="o">=</span><span class="n">ascii</span> <span class="p">)</span>
+
+            <span class="k">if</span> <span class="n">mode</span> <span class="o">==</span> <span class="s2">"pvtu"</span><span class="p">:</span>
+                <span class="n">writePVTU</span><span class="p">(</span> <span class="n">PVDfileName</span><span class="p">(</span> <span class="n">outPrefix</span> <span class="p">,</span> <span class="n">iCyc</span> <span class="p">,</span> <span class="n">extension</span><span class="o">=</span><span class="s2">"pvtu"</span> <span class="p">)</span> <span class="p">,</span>
+                           <span class="p">[</span> <span class="n">PVDfileName</span><span class="p">(</span> <span class="n">base</span> <span class="p">,</span> <span class="n">iCyc</span> <span class="p">,</span> <span class="n">k</span> <span class="p">)</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span> <span class="n">model</span><span class="o">.</span><span class="n">nProc</span> <span class="p">)</span> <span class="p">]</span> <span class="p">,</span>
+                           <span class="n">pieces</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span> <span class="p">)</span>
+
+            <span class="n">written</span><span class="o">.</span><span class="n">append</span><span class="p">(</span> <span class="nb">int</span><span class="p">(</span> <span class="n">iCyc</span> <span class="p">)</span> <span class="p">)</span>
+
+        <span class="k">return</span> <span class="n">written</span>
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<div class="viewcode-block" id="convert">
+<a class="viewcode-back" href="../../api.html#oscar.parallel.convert">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">convert</span><span class="p">(</span> <span class="n">fileName</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">,</span> <span class="n">cycles</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span> <span class="p">,</span> <span class="n">mode</span> <span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"merge"</span> <span class="p">,</span>
+             <span class="n">outPrefix</span> <span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="kc">None</span> <span class="p">,</span> <span class="n">elemGroup</span> <span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s1">'all'</span> <span class="p">,</span>
+             <span class="n">ascii</span> <span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span> <span class="p">,</span> <span class="n">jobs</span> <span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">1</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Convert a single file or the partition files of a simulation to VTU.</span>
+
+<span class="sd">    Writes ``&lt;outPrefix&gt;_t&lt;cycle&gt;.vtu`` per cycle (``merge`` mode or a single</span>
+<span class="sd">    file), ``&lt;outPrefix&gt;_p&lt;k&gt;_t&lt;cycle&gt;.vtu`` per partition (``pvtu`` and</span>
+<span class="sd">    ``pieces``) plus ``&lt;outPrefix&gt;_t&lt;cycle&gt;.pvtu`` (``pvtu``), and</span>
+<span class="sd">    ``&lt;outPrefix&gt;.pvd`` for the time series.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        fileName (str): ``simulation``, ``simulation.h5`` or ``simulation_p0.h5``.</span>
+<span class="sd">            Partition files are used when they exist.</span>
+<span class="sd">        cycles (int or list, optional): Cycle(s) to convert; -1 (default) for all.</span>
+<span class="sd">        mode (str, optional): 'merge' (default), 'pvtu' or 'pieces'. Ignored</span>
+<span class="sd">            for a single file.</span>
+<span class="sd">        outPrefix (str, optional): Path and name of the output files. Default:</span>
+<span class="sd">            the name of the simulation, in the working directory.</span>
+<span class="sd">        elemGroup (str, optional): Element group to export ('all' by default).</span>
+<span class="sd">        ascii (bool, optional): Write ASCII instead of compressed binary VTU.</span>
+<span class="sd">        jobs (int, optional): Number of processes that convert cycles in</span>
+<span class="sd">            parallel. Default 1.</span>
+
+<span class="sd">    Returns:</span>
+<span class="sd">        list: The cycles that were written.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        ValueError: For an unknown mode or a cycle that does not exist.</span>
+<span class="sd">        FileNotFoundError: If the input does not exist.</span>
+
+<span class="sd">    Examples:</span>
+<span class="sd">        &gt;&gt;&gt; convert('simulation')                      # merged output</span>
+<span class="sd">        &gt;&gt;&gt; convert('simulation', mode='pvtu', jobs=4)</span>
+<span class="sd">        &gt;&gt;&gt; convert('simulation_p0.h5', cycles=[1, 10], outPrefix='out/sim')</span>
+<span class="sd">    """</span>
+
+    <span class="k">if</span> <span class="n">mode</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">MODES</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Unknown mode '</span><span class="si">{</span><span class="n">mode</span><span class="si">}</span><span class="s2">'; use one of </span><span class="si">{</span><span class="s1">', '</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">MODES</span><span class="p">)</span><span class="si">}</span><span class="s2">."</span><span class="p">)</span>
+
+    <span class="n">source</span><span class="p">,</span> <span class="n">nProc</span> <span class="o">=</span> <span class="n">detectInput</span><span class="p">(</span> <span class="n">fileName</span> <span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">nProc</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span> <span class="n">source</span> <span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">FileNotFoundError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"File '</span><span class="si">{</span><span class="n">source</span><span class="si">}</span><span class="s2">' not found."</span><span class="p">)</span>
+        <span class="k">with</span> <span class="n">oscar</span><span class="p">(</span> <span class="n">source</span> <span class="p">)</span> <span class="k">as</span> <span class="n">model</span><span class="p">:</span>
+            <span class="n">cycleCount</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span> <span class="n">model</span><span class="o">.</span><span class="n">cycleCount</span> <span class="p">)</span>
+            <span class="n">name</span>       <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">prefix</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="k">with</span> <span class="n">ParallelOscar</span><span class="p">(</span> <span class="n">source</span> <span class="p">)</span> <span class="k">as</span> <span class="n">model</span><span class="p">:</span>
+            <span class="n">cycleCount</span> <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">cycleCount</span>
+            <span class="n">name</span>       <span class="o">=</span> <span class="n">model</span><span class="o">.</span><span class="n">prefix</span>
+
+    <span class="k">if</span> <span class="n">outPrefix</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">outPrefix</span> <span class="o">=</span> <span class="n">name</span>
+
+    <span class="n">cycles</span> <span class="o">=</span> <span class="n">_resolveCycles</span><span class="p">(</span> <span class="n">cycles</span> <span class="p">,</span> <span class="n">cycleCount</span> <span class="p">)</span>
+    <span class="n">jobs</span>   <span class="o">=</span> <span class="nb">max</span><span class="p">(</span> <span class="mi">1</span> <span class="p">,</span> <span class="nb">min</span><span class="p">(</span> <span class="nb">int</span><span class="p">(</span><span class="n">jobs</span><span class="p">)</span> <span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">cycles</span><span class="p">)</span> <span class="p">)</span> <span class="p">)</span>
+
+    <span class="n">args</span> <span class="o">=</span> <span class="p">(</span> <span class="n">source</span> <span class="p">,</span> <span class="n">nProc</span> <span class="p">,</span> <span class="n">mode</span> <span class="p">)</span>
+    <span class="n">rest</span> <span class="o">=</span> <span class="p">(</span> <span class="n">outPrefix</span> <span class="p">,</span> <span class="n">elemGroup</span> <span class="p">,</span> <span class="n">ascii</span> <span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">jobs</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
+        <span class="n">written</span> <span class="o">=</span> <span class="n">_convertChunk</span><span class="p">(</span> <span class="o">*</span><span class="n">args</span> <span class="p">,</span> <span class="n">cycles</span> <span class="p">,</span> <span class="o">*</span><span class="n">rest</span> <span class="p">)</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">chunks</span>  <span class="o">=</span> <span class="p">[</span> <span class="n">cycles</span><span class="p">[</span><span class="n">i</span><span class="p">::</span><span class="n">jobs</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">jobs</span><span class="p">)</span> <span class="p">]</span>
+        <span class="n">context</span> <span class="o">=</span> <span class="n">multiprocessing</span><span class="o">.</span><span class="n">get_context</span><span class="p">(</span> <span class="s2">"spawn"</span> <span class="p">)</span>
+
+        <span class="k">with</span> <span class="n">ProcessPoolExecutor</span><span class="p">(</span> <span class="n">max_workers</span><span class="o">=</span><span class="n">jobs</span> <span class="p">,</span> <span class="n">mp_context</span><span class="o">=</span><span class="n">context</span> <span class="p">)</span> <span class="k">as</span> <span class="n">pool</span><span class="p">:</span>
+            <span class="n">results</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span> <span class="n">pool</span><span class="o">.</span><span class="n">map</span><span class="p">(</span> <span class="n">_convertChunk</span> <span class="p">,</span> <span class="o">*</span><span class="nb">zip</span><span class="p">(</span> <span class="o">*</span><span class="p">[</span> <span class="n">args</span> <span class="o">+</span> <span class="p">(</span> <span class="n">chunk</span> <span class="p">,</span> <span class="p">)</span> <span class="o">+</span> <span class="n">rest</span>
+                                                                <span class="k">for</span> <span class="n">chunk</span> <span class="ow">in</span> <span class="n">chunks</span> <span class="p">]</span> <span class="p">)</span> <span class="p">)</span> <span class="p">)</span>
+        <span class="n">written</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span> <span class="n">c</span> <span class="k">for</span> <span class="n">result</span> <span class="ow">in</span> <span class="n">results</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">result</span> <span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">nProc</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">mode</span> <span class="o">==</span> <span class="s2">"pieces"</span><span class="p">:</span>
+        <span class="n">writePVD</span><span class="p">(</span> <span class="n">outPrefix</span> <span class="p">,</span> <span class="n">written</span> <span class="p">,</span> <span class="n">nProc</span> <span class="p">)</span>
+    <span class="k">elif</span> <span class="n">nProc</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">mode</span> <span class="o">==</span> <span class="s2">"pvtu"</span><span class="p">:</span>
+        <span class="n">writePVD</span><span class="p">(</span> <span class="n">outPrefix</span> <span class="p">,</span> <span class="n">written</span> <span class="p">,</span> <span class="n">extension</span><span class="o">=</span><span class="s2">"pvtu"</span> <span class="p">)</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">writePVD</span><span class="p">(</span> <span class="n">outPrefix</span> <span class="p">,</span> <span class="n">written</span> <span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">written</span></div>
+
+
+<span class="c1">#-------------------------------------------------------------------------------</span>
+<span class="c1">#</span>
+<span class="c1">#-------------------------------------------------------------------------------</span>
+
+<div class="viewcode-block" id="convertParallel">
+<a class="viewcode-back" href="../../api.html#oscar.parallel.convertParallel">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">convertParallel</span><span class="p">(</span> <span class="n">prefix</span> <span class="p">:</span> <span class="nb">str</span> <span class="p">,</span> <span class="n">cycles</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span> <span class="p">,</span> <span class="n">mode</span> <span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"merge"</span> <span class="p">,</span>
+                     <span class="n">outPrefix</span> <span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="kc">None</span> <span class="p">,</span> <span class="n">elemGroup</span> <span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s1">'all'</span> <span class="p">,</span>
+                     <span class="n">ascii</span> <span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span> <span class="p">,</span> <span class="n">jobs</span> <span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">1</span> <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Convert the partition files of a parallel simulation to VTU.</span>
+
+<span class="sd">    Same as :func:`convert`, but raises an error when there are no partition</span>
+<span class="sd">    files instead of converting a single file.</span>
+
+<span class="sd">    Raises:</span>
+<span class="sd">        FileNotFoundError: If there are no partition files.</span>
+<span class="sd">    """</span>
+
+    <span class="n">_</span><span class="p">,</span> <span class="n">nProc</span> <span class="o">=</span> <span class="n">detectInput</span><span class="p">(</span> <span class="n">prefix</span> <span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">nProc</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">FileNotFoundError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"No partition files found for '</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">'."</span><span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">convert</span><span class="p">(</span> <span class="n">prefix</span> <span class="p">,</span> <span class="n">cycles</span> <span class="p">,</span> <span class="n">mode</span> <span class="p">,</span> <span class="n">outPrefix</span> <span class="p">,</span> <span class="n">elemGroup</span> <span class="p">,</span> <span class="n">ascii</span> <span class="p">,</span> <span class="n">jobs</span> <span class="p">)</span></div>
+
+</pre></div>
+
+           </div>
+          </div>
+          <footer>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>&#169; Copyright 2026, Joris Remmers.</p>
+  </div>
+
+  Built with <a href="https://www.sphinx-doc.org/">Sphinx</a> using a
+    <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a>
+    provided by <a href="https://readthedocs.org">Read the Docs</a>.
+   
+
+</footer>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script>
+      jQuery(function () {
+          SphinxRtdTheme.Navigation.enable(true);
+      });
+  </script> 
+
+</body>
+</html>
