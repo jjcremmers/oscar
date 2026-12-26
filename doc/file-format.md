@@ -26,7 +26,12 @@ results.h5
 │   ├── elementGroups/<name>   (optional)
 │   ├── nodeData/<name>        float  [nNodes] or [nNodes, nComponents]
 │   ├── elementData/<name>     float  [nElements] or [nElements, nComponents]   (optional)
-│   └── macrofield/<name>      float  scalar or array                          (optional)
+│   ├── macrofield/<name>      float  scalar or array                          (optional)
+│   └── rigidObjects/object<k>                                                 (optional)
+│       ├── objectID           int    scalar
+│       ├── type               text, as an array of character codes
+│       ├── coordinates        float  [nPoints, 3]
+│       └── dimensions         float  [nRadii]                                 (optional)
 ├── cycle2
 └── ...
 ```
@@ -101,6 +106,24 @@ cycle; a group in the cycle takes precedence.
 - `elementData`: one value or row per element.
 - `macrofield`: homogenised quantities of RVE simulations, such as
   `thermalCond`, `stresses` or `density`.
+
+## Rigid objects
+
+`rigidObjects` holds the rigid objects of the contact models of Dawn, in their
+position in that cycle. The `type` of an object sets the meaning of its
+`coordinates` and `dimensions`:
+
+| `type`             | `objectType` in VTK | `coordinates`                         | `dimensions` |
+|--------------------|---------------------|---------------------------------------|--------------|
+| `plate`            | 0                   | four corners                          |              |
+| `sphere`           | 1                   | centre                                | radius       |
+| `cylinder`         | 2                   | two end points of the axis            | radius       |
+| `cone`             | 3                   | centre of the base, centre of the top | radius at the base, radius at the top |
+| `circle`           | 4                   | centre, in the x-y plane              | radius       |
+| `line`             | 5                   | two end points                        |              |
+
+Objects of another type are skipped with a warning. In a parallel simulation
+the file of every process holds all objects; Oscar uses those of process 0.
 
 ## Parallel simulations
 

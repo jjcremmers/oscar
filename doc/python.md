@@ -58,6 +58,17 @@ print(model.elemDataSets())
 (default) for all. `getMacroFieldData` returns the homogenised quantities of
 an RVE simulation.
 
+## Rigid objects
+
+`getRigidObjects` returns the [rigid objects](file-format.md#rigid-objects) of
+the active cycle, and `buildRigidGrid` their surfaces as a VTK grid:
+
+```python
+for obj in model.getRigidObjects():    # [] if there are none
+    print(obj["objectID"], obj["type"], obj["coordinates"], obj["dimensions"])
+grid = model.buildRigidGrid()
+```
+
 ## Groups
 
 ```python

@@ -5,7 +5,8 @@
 
 Oscar reads the HDF5 result files of finite element simulations and converts
 them to VTK files for ParaView. It handles single files and the per-processor
-files of parallel simulations, which it merges into one mesh.
+files of parallel simulations, which it merges into one mesh, and includes the
+rigid objects of contact analyses.
 
 ## Installation
 

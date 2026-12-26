@@ -1,7 +1,7 @@
 """Render the example images of the documentation.
 
 Converts the 4-partition sample test/raasch8_16x128_p*.h5 to a merged VTU file
-and renders it with VTK. Run from the repository root:
+and renders it with VTK, and renders the objects of test/rigid_objects.h5. Run from the repository root:
 
     python doc/images/make_images.py
 """
@@ -17,12 +17,14 @@ import vtk
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 
-from oscar import convert  # noqa: E402
+from oscar import RIGID_TYPES, convert, oscar  # noqa: E402
 
 SAMPLE = os.path.join(ROOT, "test", "raasch8_16x128")
+RIGID_SAMPLE = os.path.join(ROOT, "test", "rigid_objects.h5")
 OUTDIR = os.path.dirname(os.path.abspath(__file__))
 SIZE = (900, 520)
 PARTITION_COLORS = [(0.12, 0.47, 0.71), (1.0, 0.50, 0.05), (0.17, 0.63, 0.17), (0.84, 0.15, 0.16)]
+RIGID_COLORS = PARTITION_COLORS + [(0.58, 0.40, 0.74), (0.55, 0.34, 0.29)]
 
 
 def read(path):
@@ -95,7 +97,7 @@ def scalar_bar(lut, title):
     return bar
 
 
-def render(a, bar, title, fileName):
+def render(a, bar, title, fileName, elevation=50):
     renderer = vtk.vtkRenderer()
     renderer.SetBackground(1, 1, 1)
     renderer.AddActor(a)
@@ -113,7 +115,7 @@ def render(a, bar, title, fileName):
 
     renderer.ResetCamera()
     camera = renderer.GetActiveCamera()
-    camera.Elevation(50)
+    camera.Elevation(elevation)
     camera.Zoom(1.3)
     renderer.ResetCameraClippingRange()
 
@@ -133,6 +135,35 @@ def render(a, bar, title, fileName):
     print("wrote", os.path.join(OUTDIR, fileName))
 
 
+def render_rigid_objects():
+    with oscar(RIGID_SAMPLE) as model:
+        mesh, objects = model.buildGrid(), model.buildRigidGrid()
+
+    lut = vtk.vtkLookupTable()
+    lut.SetNumberOfTableValues(len(RIGID_TYPES))
+    for i, name in enumerate(RIGID_TYPES):
+        lut.SetTableValue(i, *RIGID_COLORS[i], 1.0)
+        lut.SetAnnotation(vtk.vtkVariant(i), name)
+    lut.IndexedLookupOn()
+    lut.Build()
+
+    solids = actor(objects, "objectType", True, lut)
+    solids.GetProperty().EdgeVisibilityOff()
+    solids.GetProperty().SetLineWidth(4)
+
+    ground = actor(mesh, "", True, lut)
+    ground.GetMapper().ScalarVisibilityOff()
+    ground.GetProperty().SetColor(0.85, 0.85, 0.85)
+
+    both = vtk.vtkAssembly()
+    both.AddPart(ground)
+    both.AddPart(solids)
+    both.RotateX(-65)
+    render(both, scalar_bar(lut, "objectType"),
+           "One rigid object of each type, colored by 'objectType'", "rigid_objects.png",
+           elevation=0)
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         with contextlib.redirect_stdout(io.StringIO()):
@@ -149,6 +180,8 @@ def main():
     render(actor(merged, "S22", False, lut), scalar_bar(lut, "S22"),
            "Merged S22 field, continuous across partition boundaries",
            "parallel_merged_s22.png")
+
+    render_rigid_objects()
 
 
 if __name__ == "__main__":

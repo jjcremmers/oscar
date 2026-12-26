@@ -12,6 +12,7 @@ import vtk
 import numpy as np
     
 from .VTKutils import insertElement, assembleGrid, writeGrid
+from .rigidObjects import hasRigidObjects, readRigidObjects, rigidObjectsGrid
 
 familyNames = ["continuum", "interface", "surface", "beam", "shell"]
 
@@ -157,7 +158,7 @@ def convertToDat( fileName , cycles = -1 ):
 #
 #-------------------------------------------------------------------------------
     
-def writePVD( prefix , cycles , nProc = 1 , extension : str = "vtu" ):
+def writePVD( prefix , cycles , nProc = 1 , extension : str = "vtu" , rigidCycles = () ):
     """Write a ParaView Data (PVD) file for a collection of VTU files.
     
     Creates a PVD file that references multiple VTU files for time series
@@ -171,6 +172,8 @@ def writePVD( prefix , cycles , nProc = 1 , extension : str = "vtu" ):
             multiple processors, each as its own part. Default is 1.
         extension (str, optional): Extension of the referenced files, 'vtu'
             (default) or 'pvtu'.
+        rigidCycles (list, optional): Cycles that also have a file with rigid
+            objects, <prefix>_rigid_t<cycle>.vtu, which is added as the last part.
             
     Returns:
         None
@@ -210,6 +213,10 @@ def writePVD( prefix , cycles , nProc = 1 , extension : str = "vtu" ):
                     pvdfile.write("    <DataSet file='" + 
                                     PVDfileName( base , iCyc , iProc , extension )+"' ")
                     pvdfile.write("groups='' part='"+str(iProc)+"' timestep='"+str(iCyc)+"'/>\n")
+
+            if iCyc in rigidCycles:
+                pvdfile.write("    <DataSet file='"+PVDfileName( base+"_rigid" , iCyc )+"' ")
+                pvdfile.write("groups='' part='"+str(nProc)+"' timestep='"+str(iCyc)+"'/>\n")
                      
         pvdfile.write("  </Collection>\n")
         pvdfile.write("</VTKFile>\n")
@@ -1129,6 +1136,52 @@ class oscar():
         return grp[label][:]
          
 #-------------------------------------------------------------------------------
+#  Rigid objects
+#-------------------------------------------------------------------------------
+
+    def getRigidObjects( self ) -> list:
+        """Get the rigid objects of the active cycle.
+
+        Returns:
+            list[dict]: One dictionary per object, ordered by ``objectID``,
+                with the keys ``objectID``, ``type``, ``coordinates`` and
+                ``dimensions``. An empty list if the cycle has no objects.
+
+        Examples:
+            >>> oscarFile = oscar('simulation.h5')
+            >>> for obj in oscarFile.getRigidObjects():
+            ...     print(obj['objectID'], obj['type'], obj['dimensions'])
+            0 cylinder [0.095]
+        """
+
+        return readRigidObjects( self.data )
+
+    def buildRigidGrid( self ):
+        """Build a VTK grid with the surfaces of the rigid objects of the
+        active cycle, in their current position.
+
+        Returns:
+            vtkUnstructuredGrid: The grid; it is empty if the cycle has no
+                rigid objects.
+        """
+
+        return rigidObjectsGrid( self.getRigidObjects() )
+
+    def _writeRigidObjects( self , prefix : str , ascii : bool ) -> bool:
+        """Write <prefix>_rigid_t<cycle>.vtu for the active cycle.
+
+        Returns:
+            bool: False if the cycle has no rigid objects and no file is written.
+        """
+
+        if not hasRigidObjects( self.data ):
+            return False
+
+        writeGrid( self.buildRigidGrid() , PVDfileName( prefix+"_rigid" , self.cycle ) , ascii=ascii )
+
+        return True
+
+#-------------------------------------------------------------------------------
 #
 #-------------------------------------------------------------------------------
       
@@ -1253,6 +1306,8 @@ class oscar():
         
         Creates VTU files for visualization in ParaView or other VTK-compatible
         software. Also generates a PVD file for time series visualization.
+        The rigid objects of a cycle, if any, are written to
+        <prefix>_rigid_t<cycle>.vtu, which is also listed in the PVD file.
         
         Args:
             prefix (str, optional): Prefix for output filenames. If 'None' (default),
@@ -1295,7 +1350,8 @@ class oscar():
             else:
                 cycles = [cycles]  
 
-        plotCycles = []
+        plotCycles  = []
+        rigidCycles = []
       
         for iCyc in cycles:
             self.setCycle( iCyc )
@@ -1313,8 +1369,11 @@ class oscar():
 
             writeGrid( grid , prefix+'_t'+str(iCyc)+".vtu" , ascii=ascii )
 
+            if self._writeRigidObjects( prefix , ascii ):
+                rigidCycles.append(iCyc)
+
         if pvd:                                     
-            writePVD( prefix , plotCycles )
+            writePVD( prefix , plotCycles , rigidCycles=rigidCycles )
         
         return [ int(c) for c in plotCycles ]
 

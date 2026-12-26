@@ -36,6 +36,7 @@ import numpy as np
 
 from .oscar import oscar, writePVD, PVDfileName, familySummary, printSummary, _selectsAll
 from .VTKutils import assembleGrid, writeGrid, writePVTU
+from .rigidObjects import hasRigidObjects
 
 __all__ = [ "ParallelOscar" , "convert" , "convertParallel" ,
             "findPartitionFiles" , "detectInput" , "MODES" ]
@@ -703,6 +704,9 @@ def _convertChunk( source : str , nProc : int , mode : str , cycles : list ,
                            [ PVDfileName( base , iCyc , k ) for k in range( model.nProc ) ] ,
                            pieces[0][0] )
 
+            # Every partition file holds all rigid objects; write them once.
+            model._writeRigidObjects( outPrefix , ascii )
+
             written.append( int( iCyc ) )
 
         return written
@@ -719,7 +723,8 @@ def convert( fileName : str , cycles = -1 , mode : str = "merge" ,
     Writes ``<outPrefix>_t<cycle>.vtu`` per cycle (``merge`` mode or a single
     file), ``<outPrefix>_p<k>_t<cycle>.vtu`` per partition (``pvtu`` and
     ``pieces``) plus ``<outPrefix>_t<cycle>.pvtu`` (``pvtu``), and
-    ``<outPrefix>.pvd`` for the time series.
+    ``<outPrefix>.pvd`` for the time series. Rigid objects are written to
+    ``<outPrefix>_rigid_t<cycle>.vtu`` in every mode.
 
     Args:
         fileName (str): ``simulation``, ``simulation.h5`` or ``simulation_p0.h5``.
@@ -787,12 +792,15 @@ def convert( fileName : str , cycles = -1 , mode : str = "merge" ,
                                                                 for chunk in chunks ] ) ) )
         written = sorted( c for result in results for c in result )
 
+    with h5py.File( files[0] , 'r' ) as f:
+        rigidCycles = [ c for c in written if hasRigidObjects( f["cycle"+str(c)] ) ]
+
     if nProc > 0 and mode == "pieces":
-        writePVD( outPrefix , written , nProc )
+        writePVD( outPrefix , written , nProc , rigidCycles=rigidCycles )
     elif nProc > 0 and mode == "pvtu":
-        writePVD( outPrefix , written , extension="pvtu" )
+        writePVD( outPrefix , written , extension="pvtu" , rigidCycles=rigidCycles )
     else:
-        writePVD( outPrefix , written )
+        writePVD( outPrefix , written , rigidCycles=rigidCycles )
 
     return written
 

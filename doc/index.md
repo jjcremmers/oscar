@@ -15,7 +15,8 @@ api
 Oscar reads the HDF5 result files of finite element simulations and converts
 them to VTK files that you can open in [ParaView](https://www.paraview.org/).
 It handles a single result file and the per-processor files of a parallel
-simulation, which it merges into one mesh. You can also read the mesh and the
+simulation, which it merges into one mesh, and the rigid objects of contact
+analyses. You can also read the mesh and the
 results directly in Python.
 
 ## Codes that write these files
@@ -67,10 +68,10 @@ with oscar("results.h5") as model:
 
 - [Getting started](getting-started.md): installation and a first conversion.
 - [File format](file-format.md): the HDF5 layout that Oscar reads, including
-  parallel files and how they are merged.
+  rigid objects, and parallel files and how they are merged.
 - [The h5tovtk command](h5tovtk.md): all options of the command-line tool.
 - [Python guide](python.md): reading results and writing VTK files from Python.
-- [Examples](examples.md): parallel results, analysis over cycles, batch
+- [Examples](examples.md): parallel results, rigid objects, analysis over cycles, batch
   conversion and RVE homogenisation.
 - [API reference](api.md): every module, class and function, generated from
   the source code with Doxygen.

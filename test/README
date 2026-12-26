@@ -6,4 +6,6 @@ The following tests are available:
 * h5tovtk  phaseField.h5
 * h5tovtk  pinched8.h5
 * h5tovtk  raasch8_16x128
+* h5tovtk  rigid_objects.h5   (one rigid object of each type; written by
+                               python make_rigid_objects.py)
 

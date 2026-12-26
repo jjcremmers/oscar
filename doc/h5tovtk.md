@@ -42,7 +42,14 @@ For a result file `results.h5`:
 | File | Content |
 |------|---------|
 | `results_t<cycle>.vtu` | Mesh and results of one cycle. |
+| `results_rigid_t<cycle>.vtu` | Surfaces of the [rigid objects](file-format.md#rigid-objects) of one cycle; only when the cycle has them. |
 | `results.pvd` | The time series of all VTU files, for ParaView. |
+
+Open the `.pvd` file to see the mesh and the rigid objects together. The objects
+are in their current position and their `displacements` are zero, so *Warp By
+Vector* with a scale factor of 1 shows both in the deformed state. The cell
+arrays `objectID` and `objectType` tell the objects apart. A cylinder is always
+drawn with closed ends.
 
 The VTU files are zlib-compressed binary (level 1), which is several times
 smaller and faster to load than ASCII. Use `--ascii` when you want to read the files in a
@@ -58,7 +65,8 @@ text editor.
 | `pvtu` | `results_p<k>_t<cycle>.vtu` per processor and `results_t<cycle>.pvtu` | One piece per processor that ParaView opens as one dataset and can load in parallel. Node fields are merged, so there are no seams. |
 | `pieces` | `results_p<k>_t<cycle>.vtu` per processor | The processor files as stored, each a separate part in the PVD file. Use this to inspect the raw output of each processor. |
 
-In every mode `results.pvd` holds the time series.
+In every mode `results.pvd` holds the time series, and the rigid objects are
+written once per cycle, to `results_rigid_t<cycle>.vtu`.
 
 ## Examples
 

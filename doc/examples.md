@@ -24,7 +24,7 @@ from -1.7 to 21.5. The merged file has one value per node:
 
 ![Merged S22 field on the curved strip](images/parallel_merged_s22.png)
 
-`doc/images/make_images.py` renders both images; open the merged VTU file in
+`doc/images/make_images.py` renders the images on this page; open the merged VTU file in
 ParaView and color by `partition` or `S22` for the same view.
 
 The same in Python, with a look at the shared nodes:
@@ -38,6 +38,33 @@ with ParallelOscar("test/raasch8_16x128") as model:
     s22    = model.getNodeData("S22")
     shared = model.nRanks > 1
     print(shared.sum(), "shared nodes, max S22 there:", s22[shared].max())
+```
+
+## Rigid objects
+
+`test/rigid_objects.h5` is a small file with one [rigid object](file-format.md#rigid-objects)
+of each type above a flat mesh. The objects move down over 3 cycles:
+
+```bash
+h5tovtk test/rigid_objects.h5
+```
+
+This writes `rigid_objects_t<cycle>.vtu` with the mesh,
+`rigid_objects_rigid_t<cycle>.vtu` with the objects, and `rigid_objects.pvd`,
+which shows both in ParaView. Color by the cell array `objectType` to tell the
+objects apart:
+
+![A plate, sphere, cylinder, cone, circle and line above a flat mesh](images/rigid_objects.png)
+
+`test/make_rigid_objects.py` writes the file with h5py. Use it as a template to
+write rigid objects from another code. To read the objects in Python:
+
+```python
+from oscar import oscar
+
+with oscar("test/rigid_objects.h5") as model:
+    for obj in model.getRigidObjects():
+        print(obj["objectID"], obj["type"], obj["dimensions"])
 ```
 
 ## A result over all cycles

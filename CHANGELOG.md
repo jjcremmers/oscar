@@ -6,6 +6,13 @@ versions used semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- The rigid objects of the contact models of Dawn (`rigidObjects`) are read
+  with `getRigidObjects` and converted to `<prefix>_rigid_t<cycle>.vtu`, which
+  the PVD file lists next to the mesh. `test/rigid_objects.h5` is a sample
+  with one object of each type.
+
 ### Changed
 
 - Faster conversion: 2.3 to 3.8 times faster on a mesh of 216,000
